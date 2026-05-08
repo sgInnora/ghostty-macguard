@@ -1,7 +1,8 @@
 const std = @import("std");
 const lib = @import("../lib.zig");
 const terminal_size_report = @import("../size_report.zig");
-const Result = @import("result.zig").Result;
+const c_result = @import("result.zig");
+const Result = c_result.Result;
 
 /// C: GhosttySizeReportStyle
 pub const Style = terminal_size_report.Style;
@@ -21,7 +22,7 @@ pub fn encode(
         error.WriteFailed => {
             var discarding: std.Io.Writer.Discarding = .init(&.{});
             terminal_size_report.encode(&discarding.writer, style, size) catch unreachable;
-            out_written.* = @intCast(discarding.count);
+            out_written.* = c_result.discardingCountToUsize(discarding.count);
             return .out_of_space;
         },
     };

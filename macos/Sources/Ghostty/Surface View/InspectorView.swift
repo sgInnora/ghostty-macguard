@@ -124,8 +124,9 @@ extension Ghostty {
             self.isPaused = false
             self.preferredFramesPerSecond = 30
 
-            // After initializing the parent we can set our own properties
-            self.device = MTLCreateSystemDefaultDevice()
+            // Keep the view and command queue on the same Metal device. This
+            // matters on systems with more than one GPU.
+            self.device = device
             self.clearColor = MTLClearColor(red: 0x28 / 0xFF, green: 0x2C / 0xFF, blue: 0x34 / 0xFF, alpha: 1.0)
 
             // Setup our tracking areas for mouse events
@@ -165,15 +166,29 @@ extension Ghostty {
 
         private func updateSize() {
             guard let inspector = self.inspector else { return }
+            let viewSize = self.bounds.size
+            guard viewSize.width.isFinite,
+                  viewSize.height.isFinite,
+                  viewSize.width > 0,
+                  viewSize.height > 0 else { return }
 
             // Detect our X/Y scale factor so we can update our surface
-            let fbFrame = self.convertToBacking(self.frame)
-            let xScale = fbFrame.size.width / self.frame.size.width
-            let yScale = fbFrame.size.height / self.frame.size.height
+            let fbFrame = self.convertToBacking(self.bounds)
+            let fbSize = fbFrame.size
+            let maxDimension = CGFloat(UInt32.max)
+            guard fbSize.width.isFinite,
+                  fbSize.height.isFinite,
+                  fbSize.width >= 1,
+                  fbSize.height >= 1,
+                  fbSize.width <= maxDimension,
+                  fbSize.height <= maxDimension else { return }
+
+            let xScale = fbSize.width / viewSize.width
+            let yScale = fbSize.height / viewSize.height
             inspector.setContentScale(x: xScale, y: yScale)
 
             // When our scale factor changes, so does our fb size so we send that too
-            inspector.setSize(width: UInt32(fbFrame.size.width), height: UInt32(fbFrame.size.height))
+            inspector.setSize(width: UInt32(fbSize.width), height: UInt32(fbSize.height))
         }
 
         // MARK: NSView
@@ -202,9 +217,9 @@ extension Ghostty {
             // To update our tracking area we just recreate it all.
             trackingAreas.forEach { removeTrackingArea($0) }
 
-            // This tracking area is across the entire frame to notify us of mouse movements.
+            // This tracking area is across our local bounds to notify us of mouse movements.
             addTrackingArea(NSTrackingArea(
-                rect: frame,
+                rect: bounds,
                 options: [
                     .mouseMoved,
 
@@ -253,7 +268,7 @@ extension Ghostty {
 
             // Convert window position to view position. Note (0, 0) is bottom left.
             let pos = self.convert(event.locationInWindow, from: nil)
-            inspector.mousePos(x: pos.x, y: frame.height - pos.y)
+            inspector.mousePos(x: pos.x, y: bounds.height - pos.y)
 
         }
 
@@ -345,7 +360,7 @@ extension Ghostty {
 
         func markedRange() -> NSRange {
             guard markedText.length > 0 else { return NSRange() }
-            return NSRange(0...(markedText.length-1))
+            return NSRange(location: 0, length: markedText.length)
         }
 
         func selectedRange() -> NSRange {

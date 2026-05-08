@@ -37,6 +37,10 @@ pub const HyperlinkCountInt = CellCountInt;
 pub const GraphemeBytesInt = u32;
 pub const StringBytesInt = u32;
 
+fn offsetIntFromUsize(value: usize) OffsetInt {
+    return std.math.cast(OffsetInt, value) orelse std.math.maxInt(OffsetInt);
+}
+
 /// The offset from the base address of the page to the start of some data.
 /// This is typed for ease of use.
 ///
@@ -123,14 +127,14 @@ pub const OffsetBuf = struct {
         comptime T: type,
         len: usize,
     ) Offset(T) {
-        return .{ .offset = @intCast(self.offset + len) };
+        return .{ .offset = offsetIntFromUsize(self.offset +| len) };
     }
 
     /// Add an offset to the current offset.
     pub fn add(self: OffsetBuf, offset: usize) OffsetBuf {
         return .{
             .base = self.base,
-            .offset = self.offset + offset,
+            .offset = self.offset +| offset,
         };
     }
 
@@ -154,7 +158,7 @@ pub inline fn getOffset(
     const base_int = intFromBase(base);
     const ptr_int = @intFromPtr(ptr);
     const offset = ptr_int - base_int;
-    return .{ .offset = @intCast(offset) };
+    return .{ .offset = offsetIntFromUsize(offset) };
 }
 
 inline fn intFromBase(base: anytype) usize {
@@ -182,6 +186,18 @@ test "Offset" {
     // of this effect and think about the implications of it.
     const testing = std.testing;
     try testing.expect(OffsetInt == u32);
+}
+
+test "OffsetBuf offset arithmetic saturates" {
+    const testing = std.testing;
+    const base: [*]u8 = @ptrFromInt(0x1000);
+    const buf = OffsetBuf.initOffset(base, std.math.maxInt(usize));
+
+    const member = buf.member(u8, 1);
+    try testing.expectEqual(std.math.maxInt(OffsetInt), member.offset);
+
+    const added = buf.add(1);
+    try testing.expectEqual(std.math.maxInt(usize), added.offset);
 }
 
 test "Offset ptr u8" {

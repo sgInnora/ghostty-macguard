@@ -325,10 +325,14 @@ pub fn print(self: *Terminal, c: u21) !void {
     defer self.screens.active.assertIntegrity();
 
     // Our right margin depends where our cursor is now.
-    const right_limit = if (self.screens.active.cursor.x > self.scrolling_region.right)
-        self.cols
+    const right_limit: usize = if (self.screens.active.cursor.x > self.scrolling_region.right)
+        @as(usize, self.cols)
     else
-        self.scrolling_region.right + 1;
+        oneIndexedCellLimit(self.scrolling_region.right);
+    const right_last: size.CellCountInt = std.math.cast(
+        size.CellCountInt,
+        right_limit -| 1,
+    ) orelse std.math.maxInt(size.CellCountInt);
 
     // Perform grapheme clustering if grapheme support is enabled (mode 2027).
     // This is MUCH slower than the normal path so the conditional below is
@@ -356,7 +360,7 @@ pub fn print(self: *Terminal, c: u21) !void {
                 // we're not on the last column, then we just use the previous
                 // column. Otherwise, we need to check if there is text to
                 // figure out if we're attaching to the prev or current.
-                if (self.screens.active.cursor.x != right_limit - 1) break :left 1;
+                if (self.screens.active.cursor.x != right_last) break :left 1;
                 break :left @intFromBool(self.screens.active.cursor.page_cell.codepoint() == 0);
             };
 
@@ -366,9 +370,12 @@ pub fn print(self: *Terminal, c: u21) !void {
             const immediate = self.screens.active.cursorCellLeft(left);
             break :prev switch (immediate.wide) {
                 else => .{ .cell = immediate, .left = left },
-                .spacer_tail => .{
-                    .cell = self.screens.active.cursorCellLeft(left + 1),
-                    .left = left + 1,
+                .spacer_tail => tail: {
+                    const tail_left = cellBoundaryOffset(left, 1);
+                    break :tail .{
+                        .cell = self.screens.active.cursorCellLeft(tail_left),
+                        .left = tail_left,
+                    };
                 },
             };
         };
@@ -433,14 +440,14 @@ pub fn print(self: *Terminal, c: u21) !void {
                     // If we don't have space for the wide char, we need to
                     // insert spacers and wrap. We need special handling if the
                     // previous cell has grapheme data.
-                    if (self.screens.active.cursor.x == right_limit - 1) {
+                    if (self.screens.active.cursor.x == right_last) {
                         if (!self.modes.get(.wraparound)) return;
 
                         // This path can write a spacer_head before printWrap
                         // which can trigger integrity violations so mark
                         // the wrap first to keep the intermediary state valid
                         // if we're wrapping.
-                        const row_wrap = right_limit == self.cols;
+                        const row_wrap = right_limit == @as(usize, self.cols);
                         if (row_wrap) self.screens.active.cursor.page_row.wrap = true;
 
                         const prev_cp = prev.cell.content.codepoint;
@@ -459,7 +466,7 @@ pub fn print(self: *Terminal, c: u21) !void {
 
                             transfer_graphemes: {
                                 var old_pin = self.screens.active.cursor.page_pin.up(1) orelse break :transfer_graphemes;
-                                old_pin.x = right_limit - 1;
+                                old_pin.x = right_last;
                                 const old_rac = old_pin.rowAndCell();
 
                                 if (new_pin.node == old_pin.node) {
@@ -502,7 +509,7 @@ pub fn print(self: *Terminal, c: u21) !void {
                     self.printCell(0, .spacer_tail);
 
                     // Move the cursor again so we're beyond our spacer
-                    if (self.screens.active.cursor.x == right_limit - 1) {
+                    if (self.screens.active.cursor.x == right_last) {
                         self.screens.active.cursor.pending_wrap = true;
                     } else {
                         self.screens.active.cursorRight(1);
@@ -515,7 +522,9 @@ pub fn print(self: *Terminal, c: u21) !void {
                     prev.cell.wide = .narrow;
 
                     // Remove the wide spacer tail
-                    const cell = self.screens.active.cursorCellLeft(prev.left - 1);
+                    const cell = self.screens.active.cursorCellLeft(
+                        cellCountBefore(prev.left),
+                    );
                     cell.wide = .narrow;
 
                     // Back track the cursor so that we don't end up with
@@ -525,7 +534,7 @@ pub fn print(self: *Terminal, c: u21) !void {
                     // least surprise, and also matches the behavior that
                     // can be observed in Kitty, which is one of the only
                     // other VS aware terminals.
-                    if (self.screens.active.cursor.x == right_limit - 1) {
+                    if (self.screens.active.cursor.x == right_last) {
                         // If we're already at the right edge, we stay
                         // here and set the pending wrap to false since
                         // when we pend a wrap, we only move our cursor once
@@ -557,7 +566,7 @@ pub fn print(self: *Terminal, c: u21) !void {
     // non-single-width characters properly. We have a fast-path for
     // byte-sized characters since they're so common. We can ignore
     // control characters because they're always filtered prior.
-    const width: usize = if (c <= 0xFF) 1 else @intCast(unicode.table.get(c).width);
+    const width: usize = if (c <= 0xFF) 1 else @as(usize, unicode.table.get(c).width);
 
     // Note: it is possible to have a width of "3" and a width of "-1" from
     // uucode.x's wcwidth. We should look into those cases and handle them
@@ -591,7 +600,9 @@ pub fn print(self: *Terminal, c: u21) !void {
         const prev = prev: {
             const immediate = self.screens.active.cursorCellLeft(left);
             if (immediate.wide != .spacer_tail) break :prev immediate;
-            break :prev self.screens.active.cursorCellLeft(left + 1);
+            break :prev self.screens.active.cursorCellLeft(
+                cellBoundaryOffset(left, 1),
+            );
         };
 
         // If our previous cell has no text, just ignore the zero-width character
@@ -621,8 +632,11 @@ pub fn print(self: *Terminal, c: u21) !void {
 
     // If we have insert mode enabled then we need to handle that. We
     // only do insert mode if we're not at the end of the line.
-    if (self.modes.get(.insert) and
-        self.screens.active.cursor.x + width < self.cols)
+    if (self.modes.get(.insert) and cursorHasCellsRight(
+        self.screens.active.cursor.x,
+        self.cols,
+        width,
+    ))
     {
         self.insertBlanks(width);
     }
@@ -639,11 +653,11 @@ pub fn print(self: *Terminal, c: u21) !void {
         // using two cells: the first is flagged "wide" and has the
         // wide char. The second is guaranteed to be a spacer if
         // we're not at the end of the line.
-        2 => if ((right_limit - self.scrolling_region.left) > 1) {
+        2 => if ((right_limit - @as(usize, self.scrolling_region.left)) > 1) {
             // If we don't have space for the wide char, we need
             // to insert spacers and wrap. Then we just print the wide
             // char as normal.
-            if (self.screens.active.cursor.x == right_limit - 1) {
+            if (self.screens.active.cursor.x == right_last) {
                 // If we don't have wraparound enabled then we don't print
                 // this character at all and don't move the cursor. This is
                 // how xterm behaves.
@@ -652,7 +666,7 @@ pub fn print(self: *Terminal, c: u21) !void {
                 // We only create a spacer head if we're at the real edge
                 // of the screen. Otherwise, we clear the space with a narrow.
                 // This allows soft wrapping to work correctly.
-                if (right_limit == self.cols) {
+                if (right_limit == @as(usize, self.cols)) {
                     // Special-case: we need to set wrap to true even
                     // though we call printWrap below because if there is
                     // a page resize during printCell then it'll fail
@@ -681,7 +695,7 @@ pub fn print(self: *Terminal, c: u21) !void {
 
     // If we're at the column limit, then we need to wrap the next time.
     // In this case, we don't move the cursor.
-    if (self.screens.active.cursor.x == right_limit - 1) {
+    if (self.screens.active.cursor.x == right_last) {
         self.screens.active.cursor.pending_wrap = true;
         return;
     }
@@ -955,14 +969,14 @@ pub fn cursorUp(self: *Terminal, count_req: usize) void {
     self.screens.active.cursor.pending_wrap = false;
 
     // The maximum amount the cursor can move up depends on scrolling regions
-    const max = if (self.screens.active.cursor.y >= self.scrolling_region.top)
-        self.screens.active.cursor.y - self.scrolling_region.top
+    const max: usize = if (self.screens.active.cursor.y >= self.scrolling_region.top)
+        @as(usize, self.screens.active.cursor.y) -
+            @as(usize, self.scrolling_region.top)
     else
-        self.screens.active.cursor.y;
+        @as(usize, self.screens.active.cursor.y);
     const count = @min(max, @max(count_req, 1));
 
-    // We can safely intCast below because of the min/max clamping we did above.
-    self.screens.active.cursorUp(@intCast(count));
+    self.screens.active.cursorUp(cellCountFromUsize(count));
 }
 
 /// Move the cursor down amount lines. If amount is greater than the maximum
@@ -973,12 +987,14 @@ pub fn cursorDown(self: *Terminal, count_req: usize) void {
     self.screens.active.cursor.pending_wrap = false;
 
     // The max the cursor can move to depends where the cursor currently is
-    const max = if (self.screens.active.cursor.y <= self.scrolling_region.bottom)
-        self.scrolling_region.bottom - self.screens.active.cursor.y
+    const max: usize = if (self.screens.active.cursor.y <= self.scrolling_region.bottom)
+        @as(usize, self.scrolling_region.bottom) -
+            @as(usize, self.screens.active.cursor.y)
     else
-        self.rows - self.screens.active.cursor.y - 1;
+        @as(usize, self.rows) -|
+            @as(usize, self.screens.active.cursor.y) -| 1;
     const count = @min(max, @max(count_req, 1));
-    self.screens.active.cursorDown(@intCast(count));
+    self.screens.active.cursorDown(cellCountFromUsize(count));
 }
 
 /// Move the cursor right amount columns. If amount is greater than the
@@ -990,12 +1006,14 @@ pub fn cursorRight(self: *Terminal, count_req: usize) void {
     self.screens.active.cursor.pending_wrap = false;
 
     // The max the cursor can move to depends where the cursor currently is
-    const max = if (self.screens.active.cursor.x <= self.scrolling_region.right)
-        self.scrolling_region.right - self.screens.active.cursor.x
+    const max: usize = if (self.screens.active.cursor.x <= self.scrolling_region.right)
+        @as(usize, self.scrolling_region.right) -
+            @as(usize, self.screens.active.cursor.x)
     else
-        self.cols - self.screens.active.cursor.x - 1;
+        @as(usize, self.cols) -|
+            @as(usize, self.screens.active.cursor.x) -| 1;
     const count = @min(max, @max(count_req, 1));
-    self.screens.active.cursorRight(@intCast(count));
+    self.screens.active.cursorRight(cellCountFromUsize(count));
 }
 
 /// Move the cursor to the left amount cells. If amount is 0, adjust it to 1.
@@ -1014,7 +1032,10 @@ pub fn cursorLeft(self: *Terminal, count_req: usize) void {
     // If we are in no wrap mode, then we move the cursor left and exit
     // since this is the fastest and most typical path.
     if (wrap_mode == .none) {
-        self.screens.active.cursorLeft(@min(count, self.screens.active.cursor.x));
+        self.screens.active.cursorLeft(cellCountFromUsize(@min(
+            count,
+            @as(usize, self.screens.active.cursor.x),
+        )));
         self.screens.active.cursor.pending_wrap = false;
         return;
     }
@@ -1055,13 +1076,14 @@ pub fn cursorLeft(self: *Terminal, count_req: usize) void {
 
     while (true) {
         // We can move at most to the left margin.
-        const max = self.screens.active.cursor.x - left_margin;
+        const max = @as(usize, self.screens.active.cursor.x) -
+            @as(usize, left_margin);
 
         // We want to move at most the number of columns we have left
         // or our remaining count. Do the move.
         const amount = @min(max, count);
         count -= amount;
-        self.screens.active.cursorLeft(amount);
+        self.screens.active.cursorLeft(cellCountFromUsize(amount));
 
         // If we have no more to move, then we're done.
         if (count == 0) break;
@@ -1093,7 +1115,10 @@ pub fn cursorLeft(self: *Terminal, count_req: usize) void {
             if (!prev_row.wrap) break;
         }
 
-        self.screens.active.cursorAbsolute(right_margin, self.screens.active.cursor.y - 1);
+        self.screens.active.cursorAbsolute(
+            right_margin,
+            cellCountBefore(self.screens.active.cursor.y),
+        );
         count -= 1;
     }
 }
@@ -1572,6 +1597,64 @@ pub fn reverseIndex(self: *Terminal) void {
 /// the right-most column. If row is 0, it is adjusted to 1. If row is
 /// greater than the bottom-most row it is adjusted to the bottom-most
 /// row.
+fn oneIndexedCellLimit(value: size.CellCountInt) usize {
+    return @as(usize, value) +| 1;
+}
+
+fn inclusiveCellCount(
+    first: size.CellCountInt,
+    last: size.CellCountInt,
+) usize {
+    return oneIndexedCellLimit(last) -| @as(usize, first);
+}
+
+fn cursorHasCellsRight(
+    cursor_x: size.CellCountInt,
+    cols: size.CellCountInt,
+    width: usize,
+) bool {
+    const x = @as(usize, cursor_x);
+    const col_count = @as(usize, cols);
+    return x < col_count and width < col_count - x;
+}
+
+fn cellBoundaryAfter(value: size.CellCountInt) size.CellCountInt {
+    return std.math.cast(size.CellCountInt, oneIndexedCellLimit(value)) orelse
+        std.math.maxInt(size.CellCountInt);
+}
+
+fn cellBoundaryOffset(
+    start: size.CellCountInt,
+    count: usize,
+) size.CellCountInt {
+    return std.math.cast(size.CellCountInt, @as(usize, start) +| count) orelse
+        std.math.maxInt(size.CellCountInt);
+}
+
+fn cellCountFromUsize(value: usize) size.CellCountInt {
+    return std.math.cast(size.CellCountInt, value) orelse
+        std.math.maxInt(size.CellCountInt);
+}
+
+fn oneIndexedToCellIndex(value: usize) size.CellCountInt {
+    return cellCountFromUsize(value -| 1);
+}
+
+fn cellCountBefore(value: size.CellCountInt) size.CellCountInt {
+    return cellCountFromUsize(@as(usize, value) -| 1);
+}
+
+fn requestedCellIndex(
+    request: usize,
+    max_one_indexed: usize,
+    offset: size.CellCountInt,
+) size.CellCountInt {
+    const adjusted_request = request +| @as(usize, offset);
+    const zero_indexed = @min(max_one_indexed, adjusted_request) -| 1;
+    return std.math.cast(size.CellCountInt, zero_indexed) orelse
+        std.math.maxInt(size.CellCountInt);
+}
+
 pub fn setCursorPos(self: *Terminal, row_req: usize, col_req: usize) void {
     // If cursor origin mode is set the cursor row will be moved relative to
     // the top margin row and adjusted to be above or at bottom-most row in
@@ -1583,13 +1666,13 @@ pub fn setCursorPos(self: *Terminal, row_req: usize, col_req: usize) void {
     const params: struct {
         x_offset: size.CellCountInt = 0,
         y_offset: size.CellCountInt = 0,
-        x_max: size.CellCountInt,
-        y_max: size.CellCountInt,
+        x_max: usize,
+        y_max: usize,
     } = if (self.modes.get(.origin)) .{
         .x_offset = self.scrolling_region.left,
         .y_offset = self.scrolling_region.top,
-        .x_max = self.scrolling_region.right + 1, // We need this 1-indexed
-        .y_max = self.scrolling_region.bottom + 1, // We need this 1-indexed
+        .x_max = oneIndexedCellLimit(self.scrolling_region.right),
+        .y_max = oneIndexedCellLimit(self.scrolling_region.bottom),
     } else .{
         .x_max = self.cols,
         .y_max = self.rows,
@@ -1601,8 +1684,8 @@ pub fn setCursorPos(self: *Terminal, row_req: usize, col_req: usize) void {
     // Calculate our new x/y
     const row = if (row_req == 0) 1 else row_req;
     const col = if (col_req == 0) 1 else col_req;
-    const x = @min(params.x_max, col + params.x_offset) -| 1;
-    const y = @min(params.y_max, row + params.y_offset) -| 1;
+    const x = requestedCellIndex(col, params.x_max, params.x_offset);
+    const y = requestedCellIndex(row, params.y_max, params.y_offset);
 
     // If the y is unchanged then this is fast pointer math
     if (y == self.screens.active.cursor.y) {
@@ -1633,12 +1716,13 @@ pub fn setCursorPos(self: *Terminal, row_req: usize, col_req: usize) void {
 ///
 /// Top and bottom are 1-indexed.
 pub fn setTopAndBottomMargin(self: *Terminal, top_req: usize, bottom_req: usize) void {
+    const rows = @as(usize, self.rows);
     const top = @max(1, top_req);
-    const bottom = @min(self.rows, if (bottom_req == 0) self.rows else bottom_req);
+    const bottom = @min(rows, if (bottom_req == 0) rows else bottom_req);
     if (top >= bottom) return;
 
-    self.scrolling_region.top = @intCast(top - 1);
-    self.scrolling_region.bottom = @intCast(bottom - 1);
+    self.scrolling_region.top = oneIndexedToCellIndex(top);
+    self.scrolling_region.bottom = oneIndexedToCellIndex(bottom);
     self.setCursorPos(1, 1);
 }
 
@@ -1647,12 +1731,13 @@ pub fn setLeftAndRightMargin(self: *Terminal, left_req: usize, right_req: usize)
     // We must have this mode enabled to do anything
     if (!self.modes.get(.enable_left_and_right_margin)) return;
 
+    const cols = @as(usize, self.cols);
     const left = @max(1, left_req);
-    const right = @min(self.cols, if (right_req == 0) self.cols else right_req);
+    const right = @min(cols, if (right_req == 0) cols else right_req);
     if (left >= right) return;
 
-    self.scrolling_region.left = @intCast(left - 1);
-    self.scrolling_region.right = @intCast(right - 1);
+    self.scrolling_region.left = oneIndexedToCellIndex(left);
+    self.scrolling_region.right = oneIndexedToCellIndex(right);
     self.setCursorPos(1, 1);
 }
 
@@ -1701,7 +1786,7 @@ pub fn scrollUp(self: *Terminal, count: usize) !void {
         }
 
         // Clamp count to the scroll region height.
-        const region_height = self.scrolling_region.bottom + 1;
+        const region_height = oneIndexedCellLimit(self.scrolling_region.bottom);
         const adjusted_count = @min(count, region_height);
 
         // TODO: Create an optimized version that can scroll N times
@@ -1795,7 +1880,10 @@ fn rowWillBeShifted(
     const right_cell: *Cell = &cells[self.scrolling_region.right];
 
     if (left_cell.wide == .spacer_tail) {
-        const wide_cell: *Cell = &cells[self.scrolling_region.left - 1];
+        const wide_cell: *Cell = &cells[@as(
+            usize,
+            cellCountBefore(self.scrolling_region.left),
+        )];
         if (wide_cell.hasGrapheme()) {
             page.clearGrapheme(wide_cell);
             page.updateRowGraphemeFlag(row);
@@ -1806,7 +1894,7 @@ fn rowWillBeShifted(
     }
 
     if (right_cell.wide == .wide) {
-        const tail_cell: *Cell = &cells[self.scrolling_region.right + 1];
+        const tail_cell: *Cell = &cells[oneIndexedCellLimit(self.scrolling_region.right)];
         if (right_cell.hasGrapheme()) {
             page.clearGrapheme(right_cell);
             page.updateRowGraphemeFlag(row);
@@ -1867,9 +1955,14 @@ pub fn insertLines(self: *Terminal, count: usize) void {
     // We have a slower path if we have left or right scroll margins.
     const left_right = self.scrolling_region.left > 0 or
         self.scrolling_region.right < self.cols - 1;
+    const left = @as(usize, self.scrolling_region.left);
+    const right_exclusive = oneIndexedCellLimit(self.scrolling_region.right);
 
     // Remaining rows from our cursor to the bottom of the scroll region.
-    const rem = self.scrolling_region.bottom - self.screens.active.cursor.y + 1;
+    const rem = inclusiveCellCount(
+        self.screens.active.cursor.y,
+        self.scrolling_region.bottom,
+    );
 
     // We can only insert lines up to our remaining lines in the scroll
     // region. So we take whichever is smaller.
@@ -1929,8 +2022,8 @@ pub fn insertLines(self: *Terminal, count: usize) void {
                     &src_p.node.data,
                     dst_row,
                     src_row,
-                    self.scrolling_region.left,
-                    self.scrolling_region.right + 1,
+                    left,
+                    right_exclusive,
                 ) catch |err| {
                     // Adjust our page capacity to make
                     // room for we didn't have space for
@@ -1999,7 +2092,7 @@ pub fn insertLines(self: *Terminal, count: usize) void {
                         self.scrolling_region.left,
                         dst_row,
                         self.scrolling_region.left,
-                        (self.scrolling_region.right - self.scrolling_region.left) + 1,
+                        right_exclusive - left,
                     );
                 }
             }
@@ -2011,7 +2104,7 @@ pub fn insertLines(self: *Terminal, count: usize) void {
             self.screens.active.clearCells(
                 page,
                 cur_row,
-                cells[self.scrolling_region.left .. self.scrolling_region.right + 1],
+                cells[left..right_exclusive],
             );
         }
 
@@ -2067,9 +2160,14 @@ pub fn deleteLines(self: *Terminal, count: usize) void {
     // We have a slower path if we have left or right scroll margins.
     const left_right = self.scrolling_region.left > 0 or
         self.scrolling_region.right < self.cols - 1;
+    const left = @as(usize, self.scrolling_region.left);
+    const right_exclusive = oneIndexedCellLimit(self.scrolling_region.right);
 
     // Remaining rows from our cursor to the bottom of the scroll region.
-    const rem = self.scrolling_region.bottom - self.screens.active.cursor.y + 1;
+    const rem = inclusiveCellCount(
+        self.screens.active.cursor.y,
+        self.scrolling_region.bottom,
+    );
 
     // We can only insert lines up to our remaining lines in the scroll
     // region. So we take whichever is smaller.
@@ -2124,8 +2222,8 @@ pub fn deleteLines(self: *Terminal, count: usize) void {
                     &src_p.node.data,
                     dst_row,
                     src_row,
-                    self.scrolling_region.left,
-                    self.scrolling_region.right + 1,
+                    left,
+                    right_exclusive,
                 ) catch |err| {
                     // Adjust our page capacity to make
                     // room for we didn't have space for
@@ -2187,7 +2285,7 @@ pub fn deleteLines(self: *Terminal, count: usize) void {
                         self.scrolling_region.left,
                         dst_row,
                         self.scrolling_region.left,
-                        (self.scrolling_region.right - self.scrolling_region.left) + 1,
+                        right_exclusive - left,
                     );
                 }
             }
@@ -2199,7 +2297,7 @@ pub fn deleteLines(self: *Terminal, count: usize) void {
             self.screens.active.clearCells(
                 page,
                 cur_row,
-                cells[self.scrolling_region.left .. self.scrolling_region.right + 1],
+                cells[left..right_exclusive],
             );
         }
 
@@ -2258,7 +2356,10 @@ pub fn insertBlanks(self: *Terminal, count: usize) void {
     }
 
     // Remaining cols from our cursor to the right margin.
-    const rem = self.scrolling_region.right - self.screens.active.cursor.x + 1;
+    const rem = inclusiveCellCount(
+        self.screens.active.cursor.x,
+        self.scrolling_region.right,
+    );
 
     // If the cell at the right margin is wide, its spacer tail is
     // outside the scroll region and would be orphaned by either the
@@ -2334,14 +2435,20 @@ pub fn deleteChars(self: *Terminal, count_req: usize) void {
     var page = &self.screens.active.cursor.page_pin.node.data;
 
     // Remaining cols from our cursor to the right margin.
-    const rem = self.scrolling_region.right - self.screens.active.cursor.x + 1;
+    const rem = inclusiveCellCount(
+        self.screens.active.cursor.x,
+        self.scrolling_region.right,
+    );
 
     // We can only insert blanks up to our remaining cols
     const count = @min(count_req, rem);
 
     self.screens.active.splitCellBoundary(self.screens.active.cursor.x);
-    self.screens.active.splitCellBoundary(self.screens.active.cursor.x + count);
-    self.screens.active.splitCellBoundary(self.scrolling_region.right + 1);
+    self.screens.active.splitCellBoundary(cellBoundaryOffset(
+        self.screens.active.cursor.x,
+        count,
+    ));
+    self.screens.active.splitCellBoundary(cellBoundaryAfter(self.scrolling_region.right));
 
     // This is the amount of space at the right of the scroll region
     // that will NOT be blank, so we need to shift the correct cols right.
@@ -2373,14 +2480,17 @@ pub fn deleteChars(self: *Terminal, count_req: usize) void {
 
 pub fn eraseChars(self: *Terminal, count_req: usize) void {
     const count = end: {
-        const remaining = self.cols - self.screens.active.cursor.x;
+        const remaining = @as(usize, self.cols) -
+            @as(usize, self.screens.active.cursor.x);
         var end = @min(remaining, @max(count_req, 1));
 
         // If our last cell is a wide char then we need to also clear the
         // cell beyond it since we can't just split a wide char.
         if (end != remaining) {
-            const last = self.screens.active.cursorCellRight(end - 1);
-            if (last.wide == .wide) end += 1;
+            const last = self.screens.active.cursorCellRight(
+                cellBoundaryOffset(0, end - 1),
+            );
+            if (last.wide == .wide) end = @min(remaining, end +| 1);
         }
 
         break :end end;
@@ -2392,7 +2502,10 @@ pub fn eraseChars(self: *Terminal, count_req: usize) void {
     // protected modes. We need to figure out how to make `clearCells` or at
     // least `clearUnprotectedCells` handle boundary conditions...
     self.screens.active.splitCellBoundary(self.screens.active.cursor.x);
-    self.screens.active.splitCellBoundary(self.screens.active.cursor.x + count);
+    self.screens.active.splitCellBoundary(cellBoundaryOffset(
+        self.screens.active.cursor.x,
+        count,
+    ));
 
     // Reset our row's soft-wrap.
     self.screens.active.cursorResetWrap();
@@ -2442,23 +2555,26 @@ pub fn eraseLine(
             // Reset our row's soft-wrap.
             self.screens.active.cursorResetWrap();
 
-            break :right .{ x, self.cols };
+            break :right .{ @as(usize, x), @as(usize, self.cols) };
         },
 
         .left => left: {
-            var x = self.screens.active.cursor.x;
+            var end = @min(
+                @as(usize, self.cols),
+                oneIndexedCellLimit(self.screens.active.cursor.x),
+            );
 
             // If our x is a wide char we need to delete the tail too.
             if (self.screens.active.cursor.page_cell.wide == .wide) {
-                x += 1;
+                end = @min(@as(usize, self.cols), end +| 1);
             }
 
-            break :left .{ 0, x + 1 };
+            break :left .{ @as(usize, 0), end };
         },
 
         // Note that it seems like complete should reset the soft-wrap
         // state of the line but in xterm it does not.
-        .complete => .{ 0, self.cols },
+        .complete => .{ @as(usize, 0), @as(usize, self.cols) },
 
         else => {
             log.err("unimplemented erase line mode: {}", .{mode});
@@ -2599,9 +2715,10 @@ pub fn eraseDisplay(
             self.eraseLine(.right, protected_req);
 
             // All lines below
-            if (self.screens.active.cursor.y + 1 < self.rows) {
+            const next_y = oneIndexedCellLimit(self.screens.active.cursor.y);
+            if (next_y < @as(usize, self.rows)) {
                 self.screens.active.clearRows(
-                    .{ .active = .{ .y = self.screens.active.cursor.y + 1 } },
+                    .{ .active = .{ .y = @intCast(next_y) } },
                     null,
                     protected,
                 );
@@ -2619,7 +2736,9 @@ pub fn eraseDisplay(
             if (self.screens.active.cursor.y > 0) {
                 self.screens.active.clearRows(
                     .{ .active = .{ .y = 0 } },
-                    .{ .active = .{ .y = self.screens.active.cursor.y - 1 } },
+                    .{ .active = .{
+                        .y = cellCountBefore(self.screens.active.cursor.y),
+                    } },
                     protected,
                 );
             }
@@ -5731,6 +5850,67 @@ test "Terminal: cursorPos limits with full scroll region" {
         defer testing.allocator.free(str);
         try testing.expectEqualStrings("\n\n\n    X", str);
     }
+}
+
+test "Terminal: setCursorPos helper arithmetic saturates" {
+    const max_cell = std.math.maxInt(size.CellCountInt);
+
+    try testing.expectEqual(
+        @as(usize, max_cell) + 1,
+        oneIndexedCellLimit(max_cell),
+    );
+    try testing.expectEqual(
+        @as(usize, 2),
+        inclusiveCellCount(max_cell - 1, max_cell),
+    );
+    try testing.expectEqual(
+        @as(usize, 0),
+        inclusiveCellCount(max_cell, max_cell - 1),
+    );
+    try testing.expectEqual(
+        max_cell,
+        cellBoundaryAfter(max_cell - 1),
+    );
+    try testing.expectEqual(
+        max_cell,
+        cellBoundaryAfter(max_cell),
+    );
+    try testing.expectEqual(
+        @as(size.CellCountInt, 15),
+        cellBoundaryOffset(10, 5),
+    );
+    try testing.expectEqual(
+        max_cell,
+        cellBoundaryOffset(max_cell - 1, 10),
+    );
+    try testing.expectEqual(
+        max_cell,
+        cellCountFromUsize(@as(usize, max_cell) + 1),
+    );
+    try testing.expectEqual(
+        @as(size.CellCountInt, 0),
+        oneIndexedToCellIndex(0),
+    );
+    try testing.expectEqual(
+        max_cell,
+        oneIndexedToCellIndex(@as(usize, max_cell) + 1),
+    );
+    try testing.expectEqual(
+        @as(size.CellCountInt, 0),
+        cellCountBefore(0),
+    );
+    try testing.expectEqual(
+        max_cell - 1,
+        cellCountBefore(max_cell),
+    );
+    try testing.expectEqual(
+        max_cell,
+        requestedCellIndex(std.math.maxInt(usize), @as(usize, max_cell) + 1, max_cell),
+    );
+    try testing.expectEqual(
+        @as(size.CellCountInt, 0),
+        requestedCellIndex(0, 0, 0),
+    );
 }
 
 // Probably outdated, but dates back to the original terminal implementation.
@@ -9687,6 +9867,18 @@ test "Terminal: DECALN resets graphemes with protected mode" {
         defer testing.allocator.free(str);
         try testing.expectEqualStrings("EEE\nEEE\nEEE", str);
     }
+}
+
+test "Terminal: cursorHasCellsRight checks remaining columns" {
+    try testing.expect(cursorHasCellsRight(0, 5, 4));
+    try testing.expect(!cursorHasCellsRight(0, 5, 5));
+    try testing.expect(cursorHasCellsRight(3, 5, 1));
+    try testing.expect(!cursorHasCellsRight(4, 5, 1));
+    try testing.expect(!cursorHasCellsRight(
+        std.math.maxInt(size.CellCountInt),
+        std.math.maxInt(size.CellCountInt),
+        1,
+    ));
 }
 
 test "Terminal: insertBlanks zero" {

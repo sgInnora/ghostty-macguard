@@ -23,6 +23,12 @@ final class ScriptMousePosCommand: NSScriptCommand {
             return nil
         }
 
+        guard x.isFinite, y.isFinite else {
+            scriptErrorNumber = errAECoercionFail
+            scriptErrorString = "Mouse position must be finite."
+            return nil
+        }
+
         guard let terminal = evaluatedArguments?["terminal"] as? ScriptTerminal else {
             scriptErrorNumber = errAEParamMissed
             scriptErrorString = "Missing terminal target."

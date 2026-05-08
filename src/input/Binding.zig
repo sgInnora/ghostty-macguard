@@ -1195,7 +1195,9 @@ pub const Action = union(enum) {
     }
 
     fn parseFloat(comptime T: type, value: []const u8) !T {
-        return std.fmt.parseFloat(T, value) catch return Error.InvalidFormat;
+        const result = std.fmt.parseFloat(T, value) catch return Error.InvalidFormat;
+        if (!std.math.isFinite(result)) return Error.InvalidFormat;
+        return result;
     }
 
     fn parseParameter(
@@ -1535,7 +1537,7 @@ pub const Action = union(enum) {
                     } else {
                         inline for (info.fields, 0..) |field, i| {
                             try formatValue(writer, @field(value, field.name));
-                            if (i + 1 < info.fields.len) try writer.writeAll(",");
+                            if (info.fields.len - i > 1) try writer.writeAll(",");
                         }
                     }
                 },
@@ -3402,6 +3404,10 @@ test "parse: action with float" {
         const binding = try parseSingle("a=scroll_page_fractional:+0.5");
         try testing.expect(binding.action == .scroll_page_fractional);
         try testing.expectEqual(@as(f32, 0.5), binding.action.scroll_page_fractional);
+    }
+    {
+        try testing.expectError(Error.InvalidFormat, parseSingle("a=scroll_page_fractional:nan"));
+        try testing.expectError(Error.InvalidFormat, parseSingle("a=scroll_page_fractional:inf"));
     }
 }
 

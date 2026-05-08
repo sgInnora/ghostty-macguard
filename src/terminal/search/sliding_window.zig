@@ -114,7 +114,9 @@ pub const SlidingWindow = struct {
             .reverse => std.mem.reverse(u8, needle),
         }
 
-        const overlap_buf = try alloc.alloc(u8, needle.len * 2);
+        const overlap_cap = std.math.mul(usize, needle.len, 2) catch
+            return error.OutOfMemory;
+        const overlap_buf = try alloc.alloc(u8, overlap_cap);
         errdefer alloc.free(overlap_buf);
 
         return .{
@@ -148,6 +150,10 @@ pub const SlidingWindow = struct {
         self.data_offset = 0;
     }
 
+    pub fn overlapLen(self: *const SlidingWindow) usize {
+        return self.needle.len -| 1;
+    }
+
     /// Search the window for the next occurrence of the needle. As
     /// the window moves, the window will prune itself while maintaining
     /// the invariant that the window is always big enough to contain
@@ -164,6 +170,8 @@ pub const SlidingWindow = struct {
     /// or `append()`. If the caller wants to retain the flattened highlight
     /// then they should clone it.
     pub fn next(self: *SlidingWindow) ?FlattenedHighlight {
+        if (self.needle.len == 0) return null;
+
         const slices = slices: {
             // If we have less data then the needle then we can't possibly match
             const data_len = self.data.len();
@@ -187,23 +195,24 @@ pub const SlidingWindow = struct {
         if (slices[0].len > 0 and slices[1].len > 0) overlap: {
             // Get up to needle.len - 1 bytes from each side (as much as
             // we can) and store it in the overlap buffer.
+            const overlap_len = self.overlapLen();
             const prefix: []const u8 = prefix: {
-                const len = @min(slices[0].len, self.needle.len - 1);
+                const len = @min(slices[0].len, overlap_len);
                 const idx = slices[0].len - len;
                 break :prefix slices[0][idx..];
             };
             const suffix: []const u8 = suffix: {
-                const len = @min(slices[1].len, self.needle.len - 1);
+                const len = @min(slices[1].len, overlap_len);
                 break :suffix slices[1][0..len];
             };
-            const overlap_len = prefix.len + suffix.len;
-            assert(overlap_len <= self.overlap_buf.len);
+            const data_overlap_len = prefix.len + suffix.len;
+            assert(data_overlap_len <= self.overlap_buf.len);
             @memcpy(self.overlap_buf[0..prefix.len], prefix);
-            @memcpy(self.overlap_buf[prefix.len..overlap_len], suffix);
+            @memcpy(self.overlap_buf[prefix.len..data_overlap_len], suffix);
 
             // Search the overlap
             const idx = std.ascii.indexOfIgnoreCase(
-                self.overlap_buf[0..overlap_len],
+                self.overlap_buf[0..data_overlap_len],
                 self.needle,
             ) orelse break :overlap;
 
@@ -235,8 +244,9 @@ pub const SlidingWindow = struct {
         prune: {
             var meta_it = self.meta.iterator(.reverse);
             var saved: usize = 0;
+            const overlap_len = self.overlapLen();
             while (meta_it.next()) |meta| {
-                const needed = self.needle.len - 1 - saved;
+                const needed = overlap_len - saved;
                 if (meta.cell_map.items.len >= needed) {
                     // We save up to this meta. We set our data offset
                     // to exactly where it needs to be to continue
@@ -250,7 +260,7 @@ pub const SlidingWindow = struct {
                 // If we exited the while loop naturally then we
                 // never got the amount we needed and so there is
                 // nothing to prune.
-                assert(saved < self.needle.len - 1);
+                assert(saved < overlap_len);
                 break :prune;
             }
 
@@ -276,7 +286,7 @@ pub const SlidingWindow = struct {
 
         // Our data offset now moves to needle.len - 1 from the end so
         // that we can handle the overlap case.
-        self.data_offset = self.data.len() - self.needle.len + 1;
+        self.data_offset = self.data.len() - self.overlapLen();
 
         self.assertIntegrity();
         return null;
@@ -298,12 +308,15 @@ pub const SlidingWindow = struct {
         start_offset: usize,
         len: usize,
     ) terminal.highlight.Flattened {
-        const start = start_offset + self.data_offset;
-        const end = start + len - 1;
         if (comptime std.debug.runtime_safety) {
-            assert(start < self.data.len());
-            assert(start + len <= self.data.len());
+            assert(len > 0);
+            assert(self.data_offset <= self.data.len());
+            const data_after_offset = self.data.len() - self.data_offset;
+            assert(start_offset < data_after_offset);
+            assert(len <= data_after_offset - start_offset);
         }
+        const start = self.data_offset + start_offset;
+        const end = start + (len - 1);
 
         // Clear our previous chunk buffer to store this result
         self.chunk_buf.clearRetainingCapacity();
@@ -640,6 +653,23 @@ test "SlidingWindow empty on init" {
     defer w.deinit();
     try testing.expectEqual(0, w.data.len());
     try testing.expectEqual(0, w.meta.len());
+}
+
+test "SlidingWindow empty needle returns no match" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+
+    var w: SlidingWindow = try .init(alloc, .forward, "");
+    defer w.deinit();
+    try testing.expectEqual(@as(usize, 0), w.overlapLen());
+
+    var s = try Screen.init(alloc, .{ .cols = 80, .rows = 24, .max_scrollback = 0 });
+    defer s.deinit();
+    try s.testWriteString("hello");
+
+    const node: *PageList.List.Node = s.pages.pages.first.?;
+    _ = try w.append(node);
+    try testing.expect(w.next() == null);
 }
 
 test "SlidingWindow single append" {

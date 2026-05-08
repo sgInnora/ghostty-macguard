@@ -42,7 +42,7 @@ pub fn fixMaxFiles() ?rlimit {
         } else |_| {
             max = lim.cur;
         }
-        if (min + 1 >= max) break;
+        if (max - min <= 1) break;
     }
 
     log.debug("file handle limit raised value={}", .{lim.cur});

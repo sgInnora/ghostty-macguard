@@ -52,6 +52,11 @@ extension SplitView {
             }
         }
 
+        private var normalizedSplit: CGFloat {
+            guard split.isFinite else { return 0.5 }
+            return min(max(split, 0.1), 0.9)
+        }
+
         var body: some View {
             ZStack {
                 Color.clear
@@ -82,16 +87,17 @@ extension SplitView {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(axLabel)
-            .accessibilityValue("\(Int(split * 100))%")
+            .accessibilityValue("\(Int(normalizedSplit * 100))%")
             .accessibilityHint(axHint)
             .accessibilityAddTraits(.isButton)
             .accessibilityAdjustableAction { direction in
                 let adjustment: CGFloat = 0.025
+                let currentSplit = normalizedSplit
                 switch direction {
                 case .increment:
-                    split = min(split + adjustment, 0.9)
+                    split = min(currentSplit + adjustment, 0.9)
                 case .decrement:
-                    split = max(split - adjustment, 0.1)
+                    split = max(currentSplit - adjustment, 0.1)
                 @unknown default:
                     break
                 }

@@ -69,10 +69,10 @@ pub const Size = struct {
                 // first row. The maximum is the balanced explicit horizontal
                 // padding plus half a cell width. Any excess is shifted to
                 // the bottom.
-                const max_top = (explicit.left + explicit.right + self.cell.width) / 2;
+                const max_top = (explicit.left +| explicit.right +| self.cell.width) / 2;
                 const vshift = self.padding.top -| max_top;
                 self.padding.top -= vshift;
-                self.padding.bottom += vshift;
+                self.padding.bottom = self.padding.bottom +| vshift;
             },
         }
     }
@@ -135,14 +135,17 @@ pub const Coordinate = union(enum) {
 
                 // We need our grid to clamp
                 const grid = size.grid();
+                if (size.cell.width == 0 or size.cell.height == 0) {
+                    break :grid .{ .grid = .{ .x = 0, .y = 0 } };
+                }
 
                 // Calculate the grid position.
                 const cell_width: f64 = @as(f64, @floatFromInt(size.cell.width));
                 const cell_height: f64 = @as(f64, @floatFromInt(size.cell.height));
                 const clamped_x: f64 = @max(0, term.x);
                 const clamped_y: f64 = @max(0, term.y);
-                const col: GridSize.Unit = @intFromFloat(clamped_x / cell_width);
-                const row: GridSize.Unit = @intFromFloat(clamped_y / cell_height);
+                const col = GridSize.unitFromFloat(clamped_x / cell_width);
+                const row = GridSize.unitFromFloat(clamped_y / cell_height);
                 const clamped_col: GridSize.Unit = @min(col, grid.columns - 1);
                 const clamped_row: GridSize.Unit = @min(row, grid.rows - 1);
                 break :grid .{ .grid = .{ .x = clamped_col, .y = clamped_row } };
@@ -198,8 +201,8 @@ pub const ScreenSize = extern struct {
     /// Subtract padding from the screen size.
     pub fn subPadding(self: ScreenSize, padding: Padding) ScreenSize {
         return .{
-            .width = self.width -| (padding.left + padding.right),
-            .height = self.height -| (padding.top + padding.bottom),
+            .width = self.width -| (padding.left +| padding.right),
+            .height = self.height -| (padding.top +| padding.bottom),
         };
     }
 
@@ -208,10 +211,10 @@ pub const ScreenSize = extern struct {
     ///
     /// The "self" screen size here should be the unpadded screen.
     pub fn blankPadding(self: ScreenSize, padding: Padding, grid: GridSize, cell: CellSize) Padding {
-        const grid_width = grid.columns * cell.width;
-        const grid_height = grid.rows * cell.height;
-        const padded_width = grid_width + (padding.left + padding.right);
-        const padded_height = grid_height + (padding.top + padding.bottom);
+        const grid_width = @as(u32, grid.columns) *| cell.width;
+        const grid_height = @as(u32, grid.rows) *| cell.height;
+        const padded_width = grid_width +| (padding.left +| padding.right);
+        const padded_height = grid_height +| (padding.top +| padding.bottom);
 
         // Note these have to use a saturating subtraction to avoid underflow
         // because our padding can cause the padded sizes to be larger than
@@ -251,14 +254,22 @@ pub const GridSize = extern struct {
     /// Update the columns/rows for the grid based on the given screen and
     /// cell size.
     pub fn update(self: *GridSize, screen: ScreenSize, cell: CellSize) void {
-        const cell_width: f32 = @floatFromInt(cell.width);
-        const cell_height: f32 = @floatFromInt(cell.height);
-        const screen_width: f32 = @floatFromInt(screen.width);
-        const screen_height: f32 = @floatFromInt(screen.height);
-        const calc_cols: Unit = @intFromFloat(screen_width / cell_width);
-        const calc_rows: Unit = @intFromFloat(screen_height / cell_height);
-        self.columns = @max(1, calc_cols);
-        self.rows = @max(1, calc_rows);
+        self.columns = unitFromScreenAndCell(screen.width, cell.width);
+        self.rows = unitFromScreenAndCell(screen.height, cell.height);
+    }
+
+    fn unitFromScreenAndCell(screen: u32, cell: u32) Unit {
+        if (cell == 0) return 1;
+
+        const value = @max(1, screen / cell);
+        return @intCast(@min(value, @as(u32, std.math.maxInt(Unit))));
+    }
+
+    fn unitFromFloat(value: f64) Unit {
+        if (!std.math.isFinite(value) or value <= 0) return 0;
+
+        const max: f64 = @floatFromInt(std.math.maxInt(Unit));
+        return @intFromFloat(@min(@floor(value), max));
     }
 
     /// Returns true if two sizes are equal.
@@ -308,10 +319,10 @@ pub const Padding = extern struct {
     /// Add another padding to this one
     pub fn add(self: Padding, other: Padding) Padding {
         return .{
-            .top = self.top + other.top,
-            .bottom = self.bottom + other.bottom,
-            .right = self.right + other.right,
-            .left = self.left + other.left,
+            .top = self.top +| other.top,
+            .bottom = self.bottom +| other.bottom,
+            .right = self.right +| other.right,
+            .left = self.left +| other.left,
         };
     }
 
@@ -340,6 +351,62 @@ test "Size.balancePadding equal distributes whitespace equally" {
     try testing.expectEqual(size.padding.left, size.padding.right);
     try testing.expectEqual(size.padding.top, size.padding.bottom);
     try testing.expect(size.padding.top > 0);
+}
+
+test "ScreenSize.subPadding saturates oversized padding pairs" {
+    const testing = std.testing;
+    const max = std.math.maxInt(u32);
+
+    const result = (ScreenSize{ .width = 10, .height = 20 }).subPadding(.{
+        .top = max,
+        .bottom = max,
+        .left = max,
+        .right = max,
+    });
+
+    try testing.expectEqual(@as(u32, 0), result.width);
+    try testing.expectEqual(@as(u32, 0), result.height);
+}
+
+test "ScreenSize.blankPadding saturates oversized grid and padding math" {
+    const testing = std.testing;
+    const max = std.math.maxInt(u32);
+
+    const result = (ScreenSize{ .width = 10, .height = 20 }).blankPadding(
+        .{
+            .top = max,
+            .bottom = max,
+            .left = max,
+            .right = max,
+        },
+        .{
+            .columns = std.math.maxInt(GridSize.Unit),
+            .rows = std.math.maxInt(GridSize.Unit),
+        },
+        .{ .width = max, .height = max },
+    );
+
+    try testing.expectEqual(@as(u32, 0), result.left);
+    try testing.expectEqual(@as(u32, 0), result.top);
+    try testing.expectEqual(@as(u32, 0), result.right);
+    try testing.expectEqual(@as(u32, 0), result.bottom);
+}
+
+test "Padding.add saturates component sums" {
+    const testing = std.testing;
+    const max = std.math.maxInt(u32);
+
+    const result = (Padding{ .top = max, .bottom = 2, .left = max - 1, .right = 4 }).add(.{
+        .top = 1,
+        .bottom = max,
+        .left = 2,
+        .right = 5,
+    });
+
+    try testing.expectEqual(max, result.top);
+    try testing.expectEqual(max, result.bottom);
+    try testing.expectEqual(max, result.left);
+    try testing.expectEqual(@as(u32, 9), result.right);
 }
 
 test "Size.balancePadding true shifts excess top to bottom" {
@@ -455,4 +522,28 @@ test "coordinate conversion" {
         const actual = pair[1].convert(@as(Coordinate.Tag, expected), test_size);
         try testing.expectEqual(expected, actual);
     }
+}
+
+test "coordinate conversion with zero cell size returns origin" {
+    const testing = std.testing;
+
+    const zero_width: Size = .{
+        .screen = .{ .width = 100, .height = 100 },
+        .cell = .{ .width = 0, .height = 10 },
+        .padding = .{},
+    };
+    try testing.expectEqual(
+        Coordinate{ .grid = .{ .x = 0, .y = 0 } },
+        (Coordinate{ .surface = .{ .x = 42, .y = 42 } }).convert(.grid, zero_width),
+    );
+
+    const zero_height: Size = .{
+        .screen = .{ .width = 100, .height = 100 },
+        .cell = .{ .width = 5, .height = 0 },
+        .padding = .{},
+    };
+    try testing.expectEqual(
+        Coordinate{ .grid = .{ .x = 0, .y = 0 } },
+        (Coordinate{ .surface = .{ .x = 42, .y = 42 } }).convert(.grid, zero_height),
+    );
 }

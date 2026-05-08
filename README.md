@@ -2,13 +2,17 @@
 <h1>
 <p align="center">
   <img src="https://github.com/user-attachments/assets/fe853809-ba8b-400b-83ab-a9a0da25be8a" alt="Logo" width="128">
-  <br>Ghostty
+  <br>Ghostty MacGuard
 </h1>
   <p align="center">
-    Fast, native, feature-rich terminal emulator pushing modern features.
+    Unofficial macOS hardening fork of Ghostty for long-term local use.
     <br />
-    A native GUI or embeddable library via <code>libghostty</code>.
+    Based on upstream <code>ghostty-org/ghostty</code> <code>main</code> with bilingual release notes.
     <br />
+    <a href="#ghostty-macguard">MacGuard</a>
+    ·
+    <a href="docs/ORIGIN.md">Source Declaration</a>
+    ·
     <a href="#about">About</a>
     ·
     <a href="https://ghostty.org/download">Download</a>
@@ -18,8 +22,39 @@
     <a href="CONTRIBUTING.md">Contributing</a>
     ·
     <a href="HACKING.md">Developing</a>
+    ·
+    <a href="README.zh-CN.md">中文说明</a>
+    ·
+    <a href="docs/releases/macos-hardening-2026-05.en.md">MacGuard Release</a>
   </p>
 </p>
+
+## Ghostty MacGuard
+
+Ghostty MacGuard is an independently named, unofficial macOS-focused
+hardening build of Ghostty. It is based on the official upstream
+[`ghostty-org/ghostty`](https://github.com/ghostty-org/ghostty) `main`
+branch at commit `063ac3ecc5adae6360ae2044dc54e7a68c64f3a1` (`tip`) and
+keeps upstream license and attribution. It is not an official Ghostty
+release.
+
+The current verified macOS binary remains `Ghostty.app` with bundle ID
+`com.mitchellh.ghostty` so the already tested `ReleaseLocal` build is not
+rebranded after validation. The public fork, repository, release notes, and
+download assets use the `Ghostty MacGuard` name to distinguish this build
+from upstream.
+
+This release focuses on macOS long-term stability: Quick Terminal geometry,
+split panes, multi-display behavior, Kitty graphics, search, rendering,
+configuration parsing, and safer Swift/C/Zig boundary handling.
+
+Release documents:
+
+- [Source declaration](docs/ORIGIN.md)
+- [Chinese README](README.zh-CN.md)
+- [English release notes](docs/releases/macos-hardening-2026-05.en.md)
+- [Chinese release notes](docs/releases/macos-hardening-2026-05.zh-CN.md)
+- [GitHub publication kit](docs/marketing/github-publication-kit.md)
 
 ## About
 

@@ -522,11 +522,7 @@ pub fn Stream(comptime H: type) type {
             while (self.parser.state == .ground and offset < input.len) {
                 const res = simd.vt.utf8DecodeUntilControlSeq(input[offset..], cp_buf);
                 for (cp_buf[0..res.decoded]) |cp| {
-                    if (cp <= 0xF) {
-                        self.execute(@intCast(cp));
-                    } else {
-                        self.print(@intCast(cp));
-                    }
+                    self.handleCodepoint(@intCast(cp));
                 }
                 // Consume the bytes we just processed.
                 offset += res.consumed;
@@ -637,6 +633,17 @@ pub fn Stream(comptime H: type) type {
             if (c == 0x1B) {
                 self.parser.state = .escape;
                 self.parser.clear();
+                return;
+            }
+            // Other C0 controls and DEL are not printable.
+            if (c <= 0x1F or c == 0x7F) {
+                @branchHint(.unlikely);
+                return;
+            }
+            // Unicode C1 controls are not printable. Raw 8-bit C1 controls
+            // are handled by the parser table when not UTF-8 decoded.
+            if (c >= 0x80 and c <= 0x9F) {
+                @branchHint(.unlikely);
                 return;
             }
             self.print(@intCast(c));
@@ -2401,6 +2408,66 @@ test "stream: print" {
     var s: Stream(H) = .init(.{});
     s.next('x');
     try testing.expectEqual(@as(u21, 'x'), s.handler.c.?);
+}
+
+test "stream: ignore non-printing C0 and DEL in ground" {
+    const H = struct {
+        prints: usize = 0,
+        last: ?u21 = null,
+
+        pub fn vt(
+            self: *@This(),
+            comptime action: Action.Tag,
+            value: Action.Value(action),
+        ) void {
+            switch (action) {
+                .print => {
+                    self.prints += 1;
+                    self.last = value.cp;
+                },
+                else => {},
+            }
+        }
+    };
+
+    var s: Stream(H) = .init(.{});
+    s.nextSlice(&.{ 0x10, 0x18, 0x1A, 0x1F, 0x7F, 'x' });
+    try testing.expectEqual(@as(usize, 1), s.handler.prints);
+    try testing.expectEqual(@as(u21, 'x'), s.handler.last.?);
+
+    s.next(0x10);
+    s.next(0x7F);
+    try testing.expectEqual(@as(usize, 1), s.handler.prints);
+}
+
+test "stream: ignore UTF-8 encoded C1 controls in ground" {
+    const H = struct {
+        prints: usize = 0,
+        last: ?u21 = null,
+
+        pub fn vt(
+            self: *@This(),
+            comptime action: Action.Tag,
+            value: Action.Value(action),
+        ) void {
+            switch (action) {
+                .print => {
+                    self.prints += 1;
+                    self.last = value.cp;
+                },
+                else => {},
+            }
+        }
+    };
+
+    var s: Stream(H) = .init(.{});
+    s.nextSlice("\xC2\x80\xC2\x9B" ++ "x");
+    try testing.expectEqual(@as(usize, 1), s.handler.prints);
+    try testing.expectEqual(@as(u21, 'x'), s.handler.last.?);
+
+    s.next(0xC2);
+    s.next(0x9F);
+    try testing.expectEqual(@as(usize, 1), s.handler.prints);
 }
 
 test "simd: print invalid utf-8" {

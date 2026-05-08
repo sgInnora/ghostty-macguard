@@ -27,8 +27,10 @@ extension NSColor {
     /// Returns a new color with its saturation multiplied by the given factor, clamped to [0, 1].
     func adjustingSaturation(by factor: CGFloat) -> NSColor {
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        let hsbColor = self.usingColorSpace(.sRGB) ?? self
+        guard factor.isFinite,
+              let hsbColor = self.usingColorSpace(.sRGB) else { return self }
         hsbColor.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        guard h.isFinite, s.isFinite, b.isFinite, a.isFinite else { return self }
         return NSColor(hue: h, saturation: min(max(s * factor, 0), 1), brightness: b, alpha: a)
     }
 

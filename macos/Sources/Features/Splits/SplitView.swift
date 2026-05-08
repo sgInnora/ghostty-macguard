@@ -92,12 +92,22 @@ struct SplitView<L: View, R: View>: View {
             .onChanged { gesture in
                 switch direction {
                 case .horizontal:
-                    let new = min(max(minSize, gesture.location.x), size.width - minSize)
-                    split = new / size.width
+                    let dimension = size.width
+                    guard dimension.isFinite,
+                          dimension > minSize * 2,
+                          gesture.location.x.isFinite else { return }
+
+                    let new = min(max(minSize, gesture.location.x), dimension - minSize)
+                    split = new / dimension
 
                 case .vertical:
-                    let new = min(max(minSize, gesture.location.y), size.height - minSize)
-                    split = new / size.height
+                    let dimension = size.height
+                    guard dimension.isFinite,
+                          dimension > minSize * 2,
+                          gesture.location.y.isFinite else { return }
+
+                    let new = min(max(minSize, gesture.location.y), dimension - minSize)
+                    split = new / dimension
                 }
             }
     }

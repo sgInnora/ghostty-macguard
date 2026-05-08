@@ -17,8 +17,18 @@ extension NSWindow {
         let visibleFrame = screen.visibleFrame
         var windowFrame = frame
 
-        windowFrame.size.width = min(windowFrame.size.width, visibleFrame.size.width)
-        windowFrame.size.height = min(windowFrame.size.height, visibleFrame.size.height)
+        guard windowFrame.size.width.isFinite,
+              windowFrame.size.height.isFinite else { return }
+
+        if !windowFrame.origin.x.isFinite {
+            windowFrame.origin.x = visibleFrame.minX
+        }
+        if !windowFrame.origin.y.isFinite {
+            windowFrame.origin.y = visibleFrame.minY
+        }
+
+        windowFrame.size.width = max(1, min(windowFrame.size.width, visibleFrame.size.width))
+        windowFrame.size.height = max(1, min(windowFrame.size.height, visibleFrame.size.height))
 
         windowFrame.origin.x = max(visibleFrame.minX,
             min(windowFrame.origin.x, visibleFrame.maxX - windowFrame.width))

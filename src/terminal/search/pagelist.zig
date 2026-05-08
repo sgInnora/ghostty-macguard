@@ -109,6 +109,8 @@ pub const PageListSearch = struct {
     /// This returns false if there is no more data to feed. This essentially
     /// means we've searched the entire pagelist.
     pub fn feed(self: *PageListSearch) Allocator.Error!bool {
+        if (self.window.needle.len == 0) return false;
+
         // If our pin becomes garbage it means wherever we were next
         // was reused and we can't make sense of our progress anymore.
         // It is effectively equivalent to reaching the end of the PageList.
@@ -262,6 +264,34 @@ test "feed multiple pages no matches" {
 
     // No more pages
     try testing.expect(!try search.feed());
+}
+
+test "empty needle feed is no-op" {
+    const alloc = testing.allocator;
+    var t: Terminal = try .init(alloc, .{ .cols = 10, .rows = 10 });
+    defer t.deinit(alloc);
+
+    var s = t.vtStream();
+    defer s.deinit();
+
+    const first_page_rows = t.screens.active.pages.pages.first.?.data.capacity.rows;
+    for (0..first_page_rows - 1) |_| s.nextSlice("\r\n");
+    s.nextSlice("Hello\r\nWorld");
+    try testing.expect(t.screens.active.pages.pages.first != t.screens.active.pages.pages.last);
+
+    const last_node = t.screens.active.pages.pages.last.?;
+    var search: PageListSearch = try .init(
+        alloc,
+        "",
+        &t.screens.active.pages,
+        last_node,
+    );
+    defer search.deinit();
+
+    try testing.expect(search.next() == null);
+    try testing.expect(!try search.feed());
+    try testing.expect(search.pin.node == last_node);
+    try testing.expectEqual(@as(usize, 1), search.window.meta.len());
 }
 
 test "feed iteratively through multiple matches" {

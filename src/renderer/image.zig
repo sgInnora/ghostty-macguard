@@ -394,6 +394,7 @@ pub const State = struct {
     const PrepImageError = error{
         OutOfMemory,
         ImageConversionError,
+        InvalidData,
     };
 
     /// Get the viewport-relative position for this
@@ -528,6 +529,8 @@ pub const State = struct {
         transmit_time: std.time.Instant,
         pending: Image.Pending,
     ) PrepImageError!void {
+        const pending_len = pending.checkedLen() catch return error.InvalidData;
+
         // If this image exists and its transmit time is the same we assume
         // it is the identical image so we don't need to send it to the GPU.
         const gop = try self.images.getOrPut(alloc, id);
@@ -540,7 +543,7 @@ pub const State = struct {
         // Copy the data so we own it.
         const data = if (alloc.dupe(
             u8,
-            pending.dataSlice(),
+            pending.data[0..pending_len],
         )) |v| v else |_| {
             if (!gop.found_existing) {
                 // If this is a new entry we can just remove it since it
@@ -728,11 +731,22 @@ pub const Image = union(enum) {
         data: [*]u8,
 
         pub fn dataSlice(self: Pending) []u8 {
-            return self.data[0..self.len()];
+            const data_len = self.checkedLen() catch unreachable;
+            return self.data[0..data_len];
         }
 
         pub fn len(self: Pending) usize {
-            return self.width * self.height * self.pixel_format.bpp();
+            return self.checkedLen() catch unreachable;
+        }
+
+        pub fn checkedLen(self: Pending) !usize {
+            const pixels = std.math.mul(
+                usize,
+                std.math.cast(usize, self.width) orelse return error.ImageTooLarge,
+                std.math.cast(usize, self.height) orelse return error.ImageTooLarge,
+            ) catch return error.ImageTooLarge;
+            return std.math.mul(usize, pixels, self.pixel_format.bpp()) catch
+                return error.ImageTooLarge;
         }
 
         pub const PixelFormat = enum {

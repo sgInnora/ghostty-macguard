@@ -4661,15 +4661,54 @@ pub fn finalize(self: *Config) !void {
         self.@"click-repeat-interval" = internal_os.clickInterval() orelse 500;
     }
 
+    // Reject non-finite floating-point values before they reach renderers,
+    // window animation APIs, or audio APIs.
+    const default_font_size: f32 = switch (builtin.os.tag) {
+        .macos => 13,
+        else => 12,
+    };
+    if (!std.math.isFinite(self.@"font-size") or self.@"font-size" <= 0) {
+        self.@"font-size" = default_font_size;
+    }
+    if (!std.math.isFinite(self.@"background-image-opacity")) {
+        self.@"background-image-opacity" = 1.0;
+    }
+    self.@"minimum-contrast" = if (std.math.isFinite(self.@"minimum-contrast"))
+        std.math.clamp(self.@"minimum-contrast", 1.0, 21.0)
+    else
+        1.0;
+    self.@"cursor-opacity" = if (std.math.isFinite(self.@"cursor-opacity"))
+        std.math.clamp(self.@"cursor-opacity", 0.0, 1.0)
+    else
+        1.0;
+    self.@"background-opacity" = if (std.math.isFinite(self.@"background-opacity"))
+        std.math.clamp(self.@"background-opacity", 0.0, 1.0)
+    else
+        1.0;
+    self.@"quick-terminal-animation-duration" = if (std.math.isFinite(self.@"quick-terminal-animation-duration"))
+        @max(0.0, self.@"quick-terminal-animation-duration")
+    else
+        0.2;
+    self.@"bell-audio-volume" = if (std.math.isFinite(self.@"bell-audio-volume"))
+        std.math.clamp(self.@"bell-audio-volume", 0.0, 1.0)
+    else
+        0.5;
+
     // Clamp our mouse scroll multiplier
-    self.@"mouse-scroll-multiplier".precision = @min(10_000.0, @max(0.01, self.@"mouse-scroll-multiplier".precision));
-    self.@"mouse-scroll-multiplier".discrete = @min(10_000.0, @max(0.01, self.@"mouse-scroll-multiplier".discrete));
+    self.@"mouse-scroll-multiplier".precision = if (std.math.isFinite(self.@"mouse-scroll-multiplier".precision))
+        std.math.clamp(self.@"mouse-scroll-multiplier".precision, 0.01, 10_000.0)
+    else
+        MouseScrollMultiplier.default.precision;
+    self.@"mouse-scroll-multiplier".discrete = if (std.math.isFinite(self.@"mouse-scroll-multiplier".discrete))
+        std.math.clamp(self.@"mouse-scroll-multiplier".discrete, 0.01, 10_000.0)
+    else
+        MouseScrollMultiplier.default.discrete;
 
     // Clamp our split opacity
-    self.@"unfocused-split-opacity" = @min(1.0, @max(0.15, self.@"unfocused-split-opacity"));
-
-    // Clamp our contrast
-    self.@"minimum-contrast" = @min(21, @max(1, self.@"minimum-contrast"));
+    self.@"unfocused-split-opacity" = if (std.math.isFinite(self.@"unfocused-split-opacity"))
+        std.math.clamp(self.@"unfocused-split-opacity", 0.15, 1.0)
+    else
+        0.7;
 
     // Minimum window size
     if (self.@"window-width" > 0) self.@"window-width" = @max(10, self.@"window-width");
@@ -4697,7 +4736,10 @@ pub fn finalize(self: *Config) !void {
         self.@"auto-update-channel" = build_config.release_channel;
     }
 
-    self.@"faint-opacity" = std.math.clamp(self.@"faint-opacity", 0.0, 1.0);
+    self.@"faint-opacity" = if (std.math.isFinite(self.@"faint-opacity"))
+        std.math.clamp(self.@"faint-opacity", 0.0, 1.0)
+    else
+        0.5;
 
     // Finalize key remapping set for efficient lookups
     self.@"key-remap".finalize();
@@ -6208,7 +6250,7 @@ pub const SelectionWordChars = struct {
         for (self.codepoints[1..]) |codepoint| {
             var utf8_buf: [4]u8 = undefined;
             const len = std.unicode.utf8Encode(codepoint, &utf8_buf) catch continue;
-            if (pos + len > buf.len) break;
+            if (buf.len - pos < len) break;
             @memcpy(buf[pos..][0..len], utf8_buf[0..len]);
             pos += len;
         }
@@ -6310,9 +6352,12 @@ pub const RepeatableFontVariation = struct {
         const key = std.mem.trim(u8, input[0..eql_idx], whitespace);
         const value = std.mem.trim(u8, input[eql_idx + 1 ..], whitespace);
         if (key.len != 4) return error.InvalidValue;
+        const parsed_value = std.fmt.parseFloat(f64, value) catch return error.InvalidValue;
+        if (!std.math.isFinite(parsed_value)) return error.InvalidValue;
+
         try self.list.append(alloc, .{
             .id = fontpkg.face.Variation.Id.init(@ptrCast(key.ptr)),
-            .value = std.fmt.parseFloat(f64, value) catch return error.InvalidValue,
+            .value = parsed_value,
         });
     }
 
@@ -9318,7 +9363,7 @@ pub const QuickTerminalSize = struct {
                     input[0 .. input.len - "%".len],
                 ) catch return error.InvalidValue;
 
-                if (percentage < 0) return error.InvalidValue;
+                if (!std.math.isFinite(percentage) or percentage < 0) return error.InvalidValue;
                 return .{ .percentage = percentage };
             }
 

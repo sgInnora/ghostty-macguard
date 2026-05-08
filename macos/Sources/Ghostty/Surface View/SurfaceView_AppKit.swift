@@ -107,7 +107,7 @@ extension Ghostty {
         // be different from the frame size.
         private var contentSizeBacking: NSSize?
         private var contentSize: NSSize {
-            get { return contentSizeBacking ?? frame.size }
+            get { return contentSizeBacking ?? bounds.size }
             set { contentSizeBacking = newValue }
         }
 
@@ -250,7 +250,7 @@ extension Ghostty {
                     rectangle: false)
                 guard ghostty_surface_read_text(surface, sel, &text) else { return "" }
                 defer { ghostty_surface_free_text(surface, &text) }
-                return String(cString: text.text)
+                return Ghostty.utf8String(bytes: text.text, count: text.text_len) ?? ""
             }
             cachedVisibleContents = .init(duration: .milliseconds(500)) { [weak self] in
                 guard let self else { return "" }
@@ -270,7 +270,7 @@ extension Ghostty {
                     rectangle: false)
                 guard ghostty_surface_read_text(surface, sel, &text) else { return "" }
                 defer { ghostty_surface_free_text(surface, &text) }
-                return String(cString: text.text)
+                return Ghostty.utf8String(bytes: text.text, count: text.text_len) ?? ""
             }
 
             // Set a timer to show the ghost emoji after 500ms if no title is set
@@ -437,12 +437,14 @@ extension Ghostty {
             // an animation (i.e. a fullscreen animation), the frame will not yet be updated.
             // The size represents our final size we're going for.
             let scaledSize = self.convertToBacking(size)
-            setSurfaceSize(width: UInt32(scaledSize.width), height: UInt32(scaledSize.height))
+            guard let pixelSize = Self.validBackingPixelSize(scaledSize) else { return }
+            setSurfaceSize(width: pixelSize.width, height: pixelSize.height)
             // Store this size so we can reuse it when backing properties change
             contentSize = size
         }
 
         private func setSurfaceSize(width: UInt32, height: UInt32) {
+            guard width > 0, height > 0 else { return }
             guard let surface = self.surface else { return }
 
             // Update our core surface
@@ -456,6 +458,18 @@ extension Ghostty {
                 // thread. This caused a crash on macOS <= 14.
                 self.surfaceSize = size
             }
+        }
+
+        private static func validBackingPixelSize(_ size: CGSize) -> (width: UInt32, height: UInt32)? {
+            let maxDimension = CGFloat(UInt32.max)
+            guard size.width.isFinite,
+                  size.height.isFinite,
+                  size.width >= 1,
+                  size.height >= 1,
+                  size.width <= maxDimension,
+                  size.height <= maxDimension else { return nil }
+
+            return (UInt32(size.width), UInt32(size.height))
         }
 
         func setCursorShape(_ shape: ghostty_action_mouse_shape_e) {
@@ -786,9 +800,9 @@ extension Ghostty {
             // To update our tracking area we just recreate it all.
             trackingAreas.forEach { removeTrackingArea($0) }
 
-            // This tracking area is across the entire frame to notify us of mouse movements.
+            // This tracking area is across our local bounds to notify us of mouse movements.
             addTrackingArea(NSTrackingArea(
-                rect: frame,
+                rect: bounds,
                 options: [
                     .mouseEnteredAndExited,
                     .mouseMoved,
@@ -831,14 +845,24 @@ extension Ghostty {
             guard let surface = self.surface else { return }
 
             // Detect our X/Y scale factor so we can update our surface
-            let fbFrame = self.convertToBacking(self.frame)
-            let xScale = fbFrame.size.width / self.frame.size.width
-            let yScale = fbFrame.size.height / self.frame.size.height
+            let viewSize = bounds.size
+            guard viewSize.width.isFinite,
+                  viewSize.height.isFinite,
+                  viewSize.width > 0,
+                  viewSize.height > 0 else { return }
+
+            let fbFrame = self.convertToBacking(bounds)
+            guard let pixelSize = Self.validBackingPixelSize(fbFrame.size) else { return }
+
+            let xScale = CGFloat(pixelSize.width) / viewSize.width
+            let yScale = CGFloat(pixelSize.height) / viewSize.height
+            guard xScale.isFinite, yScale.isFinite, xScale > 0, yScale > 0 else { return }
             ghostty_surface_set_content_scale(surface, xScale, yScale)
 
             // When our scale factor changes, so does our fb size so we send that too
             let scaledSize = self.convertToBacking(contentSize)
-            setSurfaceSize(width: UInt32(scaledSize.width), height: UInt32(scaledSize.height))
+            guard let contentPixelSize = Self.validBackingPixelSize(scaledSize) else { return }
+            setSurfaceSize(width: contentPixelSize.width, height: contentPixelSize.height)
         }
 
         override func mouseDown(with event: NSEvent) {
@@ -932,7 +956,7 @@ extension Ghostty {
             // on the position being in the viewport if it is.
             let mouseEvent = Ghostty.Input.MousePosEvent(
                 x: pos.x,
-                y: frame.height - pos.y,
+                y: bounds.height - pos.y,
                 mods: .init(nsFlags: event.modifierFlags)
             )
             surfaceModel.sendMousePos(mouseEvent)
@@ -968,7 +992,7 @@ extension Ghostty {
             // Convert window position to view position. Note (0, 0) is bottom left.
             let mouseEvent = Ghostty.Input.MousePosEvent(
                 x: pos.x,
-                y: frame.height - pos.y,
+                y: bounds.height - pos.y,
                 mods: .init(nsFlags: event.modifierFlags)
             )
             surfaceModel.sendMousePos(mouseEvent)
@@ -1021,21 +1045,25 @@ extension Ghostty {
 
         override func pressureChange(with event: NSEvent) {
             guard let surface = self.surface else { return }
+            let pressure = event.pressure
+            guard let stage = UInt32(exactly: event.stage),
+                  stage <= 2,
+                  pressure.isFinite else { return }
 
             // Notify Ghostty first. We do this because this will let Ghostty handle
             // state setup that we'll need for later pressure handling (such as
             // QuickLook)
-            ghostty_surface_mouse_pressure(surface, UInt32(event.stage), Double(event.pressure))
+            ghostty_surface_mouse_pressure(surface, stage, Double(pressure))
 
             // Pressure stage 2 is force click. We only want to execute this on the
             // initial transition to stage 2, and not for any repeated events.
             guard self.prevPressureStage < 2 else { return }
-            prevPressureStage = event.stage
-            guard event.stage == 2 else { return }
+            prevPressureStage = Int(stage)
+            guard stage == 2 else { return }
 
             // If the user has force click enabled then we do a quick look. There
             // is no public API for this as far as I can tell.
-            guard UserDefaults.ghostty.bool(forKey: "com.apple.trackpad.forceClick") else { return }
+            guard UserDefaults.standard.bool(forKey: "com.apple.trackpad.forceClick") else { return }
             quickLook(with: event)
         }
 
@@ -1362,7 +1390,8 @@ extension Ghostty {
                 keyCode: event.keyCode
             )
 
-            self.keyDown(with: finalEvent!)
+            guard let finalEvent else { return false }
+            self.keyDown(with: finalEvent)
             return true
         }
 
@@ -1498,8 +1527,11 @@ extension Ghostty {
             }
 
             // Ghostty coordinate system is top-left, convert to bottom-left for AppKit
-            let pt = NSPoint(x: text.tl_px_x, y: frame.size.height - text.tl_px_y)
-            let str = NSAttributedString.init(string: String(cString: text.text), attributes: attributes)
+            let pt = NSPoint(x: text.tl_px_x, y: bounds.height - text.tl_px_y)
+            guard let textString = Ghostty.utf8String(bytes: text.text, count: text.text_len) else {
+                return super.quickLook(with: event)
+            }
+            let str = NSAttributedString.init(string: textString, attributes: attributes)
             self.showDefinition(for: str, at: pt)
         }
 
@@ -1847,7 +1879,7 @@ extension Ghostty.SurfaceView: NSTextInputClient {
 
     func markedRange() -> NSRange {
         guard markedText.length > 0 else { return NSRange() }
-        return NSRange(0...(markedText.length-1))
+        return NSRange(location: 0, length: markedText.length)
     }
 
     func selectedRange() -> NSRange {
@@ -1925,7 +1957,10 @@ extension Ghostty.SurfaceView: NSTextInputClient {
             font.release()
         }
 
-        return .init(string: String(cString: text.text), attributes: attributes)
+        guard let textString = Ghostty.utf8String(bytes: text.text, count: text.text_len) else {
+            return nil
+        }
+        return .init(string: textString, attributes: attributes)
     }
 
     func characterIndex(for point: NSPoint) -> Int {
@@ -1969,7 +2004,9 @@ extension Ghostty.SurfaceView: NSTextInputClient {
             // My guess is that positive width doesn't make sense
             // for the dictation microphone indicator
             width = 0
-            x += cellSize.width * Double(range.location + range.length)
+            if range.location != NSNotFound {
+                x += cellSize.width * Double(range.location)
+            }
         }
         // Ghostty coordinates are in top-left (0, 0) so we have to convert to
         // bottom-left since that is what UIKit expects
@@ -1978,7 +2015,7 @@ extension Ghostty.SurfaceView: NSTextInputClient {
         // can start in the right place
         let viewRect = NSRect(
             x: x,
-            y: frame.size.height - y,
+            y: bounds.height - y,
             width: width,
             height: max(height, cellSize.height))
 
@@ -2099,8 +2136,9 @@ extension Ghostty.SurfaceView: NSServicesMenuRequestor {
 
         // If we expect no data to be sent/received we can obviously handle it (that's
         // the nil check), otherwise it must conform to the types we support on both sides.
-        if (returnType == nil || receivable.contains(returnType!)) &&
-            (sendType == nil || sendable.contains(sendType!)) {
+        let canReceive = returnType.map { receivable.contains($0) } ?? true
+        let canSend = sendType.map { sendable.contains($0) } ?? true
+        if canReceive && canSend {
             // If we're expected to send back a type that requires selection, then
             // verify that we have a selection. We do this within this block because
             // validateRequestor is called a LOT and we want to prevent unnecessary
@@ -2129,11 +2167,13 @@ extension Ghostty.SurfaceView: NSServicesMenuRequestor {
         defer { ghostty_surface_free_text(surface, &text) }
 
         pboard.declareTypes([.string], owner: nil)
-        pboard.setString(String(cString: text.text), forType: .string)
+        guard let textString = Ghostty.utf8String(bytes: text.text, count: text.text_len) else { return false }
+        pboard.setString(textString, forType: .string)
         return true
     }
 
     func readSelection(from pboard: NSPasteboard) -> Bool {
+        guard let surface = self.surface else { return false }
         guard let str = pboard.getOpinionatedStringContents() else { return false }
 
         let len = str.utf8CString.count
@@ -2280,7 +2320,7 @@ extension Ghostty.SurfaceView {
         guard ghostty_surface_read_selection(surface, &text) else { return nil }
         defer { ghostty_surface_free_text(surface, &text) }
 
-        let str = String(cString: text.text)
+        let str = Ghostty.utf8String(bytes: text.text, count: text.text_len) ?? ""
         return str.isEmpty ? nil : str
     }
 
@@ -2302,7 +2342,8 @@ extension Ghostty.SurfaceView {
     /// This helps assistive technologies navigate by line.
     override func accessibilityLine(for index: Int) -> Int {
         let content = cachedScreenContents.get()
-        let substring = String(content.prefix(index))
+        let clampedIndex = min(max(index, 0), content.count)
+        let substring = String(content.prefix(clampedIndex))
         return substring.components(separatedBy: .newlines).count - 1
     }
 

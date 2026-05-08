@@ -170,15 +170,12 @@ extension Ghostty.Input {
             }
 
             // Convert key from keycode
-            guard let key = Key(keyCode: UInt16(cValue.keycode)) else { return nil }
+            guard let keyCode = UInt16(exactly: cValue.keycode),
+                  let key = Key(keyCode: keyCode) else { return nil }
             self.key = key
 
             // Convert text
-            if let textPtr = cValue.text {
-                self.text = String(cString: textPtr)
-            } else {
-                self.text = nil
-            }
+            self.text = Ghostty.cString(cValue.text)
 
             // Set composing state
             self.composing = cValue.composing

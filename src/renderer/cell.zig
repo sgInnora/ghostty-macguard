@@ -84,9 +84,10 @@ pub const Contents = struct {
         alloc: Allocator,
         size: renderer.GridSize,
     ) Allocator.Error!void {
-        self.size = size;
-
-        const cell_count = @as(usize, size.columns) * @as(usize, size.rows);
+        const columns: usize = size.columns;
+        const rows: usize = size.rows;
+        const cell_count = std.math.mul(usize, columns, rows) catch
+            return error.OutOfMemory;
 
         const bg_cells = try alloc.alloc(shaderpkg.CellBg, cell_count);
         errdefer alloc.free(bg_cells);
@@ -105,10 +106,14 @@ pub const Contents = struct {
         // We have size.rows + 2 lists because indexes 0 and size.rows - 1 are
         // used for special lists containing the cursor cell which need to
         // be first and last in the buffer, respectively.
+        const fg_row_count = std.math.add(usize, rows, 2) catch
+            return error.OutOfMemory;
+        const fg_row_capacity = std.math.mul(usize, columns, 3) catch
+            return error.OutOfMemory;
         var fg_rows: ArrayListCollection(shaderpkg.CellText) = try .init(
             alloc,
-            size.rows + 2,
-            size.columns * 3,
+            fg_row_count,
+            fg_row_capacity,
         );
         errdefer fg_rows.deinit(alloc);
 
@@ -118,15 +123,33 @@ pub const Contents = struct {
         // waste the memory.
         fg_rows.lists[0].deinit(alloc);
         fg_rows.lists[0] = try .initCapacity(alloc, 1);
-        fg_rows.lists[size.rows + 1].deinit(alloc);
-        fg_rows.lists[size.rows + 1] = try .initCapacity(alloc, 1);
+        fg_rows.lists[rows + 1].deinit(alloc);
+        fg_rows.lists[rows + 1] = try .initCapacity(alloc, 1);
 
         // Perform the swap, no going back from here.
         errdefer comptime unreachable;
         alloc.free(self.bg_cells);
         self.fg_rows.deinit(alloc);
+        self.size = size;
         self.bg_cells = bg_cells;
         self.fg_rows = fg_rows;
+    }
+
+    fn cursorTailListIndex(self: *const Contents) usize {
+        return @as(usize, self.size.rows) + 1;
+    }
+
+    fn rowListIndex(y: terminal.size.CellCountInt) usize {
+        return @as(usize, y) + 1;
+    }
+
+    fn bgCellIndex(self: *const Contents, row: usize, col: usize) usize {
+        const row_start = std.math.mul(
+            usize,
+            row,
+            @as(usize, self.size.columns),
+        ) catch unreachable;
+        return std.math.add(usize, row_start, col) catch unreachable;
     }
 
     /// Reset the cell contents to an empty state without resizing.
@@ -143,7 +166,7 @@ pub const Contents = struct {
     ) void {
         if (self.size.rows == 0) return;
         self.fg_rows.lists[0].clearRetainingCapacity();
-        self.fg_rows.lists[self.size.rows + 1].clearRetainingCapacity();
+        self.fg_rows.lists[self.cursorTailListIndex()].clearRetainingCapacity();
 
         const cell = v orelse return;
         const style = cursor_style orelse return;
@@ -152,7 +175,11 @@ pub const Contents = struct {
             // Block cursors should be drawn first
             .block => self.fg_rows.lists[0].appendAssumeCapacity(cell),
             // Other cursor styles should be drawn last
-            .block_hollow, .bar, .underline, .lock => self.fg_rows.lists[self.size.rows + 1].appendAssumeCapacity(cell),
+            .block_hollow,
+            .bar,
+            .underline,
+            .lock,
+            => self.fg_rows.lists[self.cursorTailListIndex()].appendAssumeCapacity(cell),
         }
     }
 
@@ -162,8 +189,8 @@ pub const Contents = struct {
         if (self.fg_rows.lists[0].items.len > 0) {
             return self.fg_rows.lists[0].items[0];
         }
-        if (self.fg_rows.lists[self.size.rows + 1].items.len > 0) {
-            return self.fg_rows.lists[self.size.rows + 1].items[0];
+        if (self.fg_rows.lists[self.cursorTailListIndex()].items.len > 0) {
+            return self.fg_rows.lists[self.cursorTailListIndex()].items[0];
         }
         return null;
     }
@@ -175,7 +202,7 @@ pub const Contents = struct {
         row: usize,
         col: usize,
     ) *shaderpkg.CellBg {
-        return &self.bg_cells[row * self.size.columns + col];
+        return &self.bg_cells[self.bgCellIndex(row, col)];
     }
 
     /// Add a cell to the appropriate list. Adding the same cell twice will
@@ -201,7 +228,7 @@ pub const Contents = struct {
             // We have a special list containing the cursor cell at the start
             // of our fg row collection, so we need to add 1 to the y to get
             // the correct index.
-            => try self.fg_rows.lists[y + 1].append(alloc, cell),
+            => try self.fg_rows.lists[rowListIndex(y)].append(alloc, cell),
         }
     }
 
@@ -209,12 +236,13 @@ pub const Contents = struct {
     pub fn clear(self: *Contents, y: terminal.size.CellCountInt) void {
         assert(y < self.size.rows);
 
-        @memset(self.bg_cells[@as(usize, y) * self.size.columns ..][0..self.size.columns], .{ 0, 0, 0, 0 });
+        const row_start = self.bgCellIndex(y, 0);
+        @memset(self.bg_cells[row_start..][0..self.size.columns], .{ 0, 0, 0, 0 });
 
         // We have a special list containing the cursor cell at the start
         // of our fg row collection, so we need to add 1 to the y to get
         // the correct index.
-        self.fg_rows.lists[y + 1].clearRetainingCapacity();
+        self.fg_rows.lists[rowListIndex(y)].clearRetainingCapacity();
     }
 };
 

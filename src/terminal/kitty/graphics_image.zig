@@ -24,6 +24,41 @@ const max_dimension = 10000;
 /// Maximum size in bytes, taken from Kitty.
 const max_size = 400 * 1024 * 1024; // 400MB
 
+fn expectedByteLen(width_raw: u32, height_raw: u32, bpp: usize) Image.Error!usize {
+    const width = std.math.cast(usize, width_raw) orelse
+        return error.DimensionsTooLarge;
+    const height = std.math.cast(usize, height_raw) orelse
+        return error.DimensionsTooLarge;
+    const pixels = std.math.mul(usize, width, height) catch
+        return error.DimensionsTooLarge;
+    return std.math.mul(usize, pixels, bpp) catch
+        error.DimensionsTooLarge;
+}
+
+fn wouldExceedMaxSize(current_len: usize, incoming_len: usize) bool {
+    return current_len > max_size or incoming_len > max_size - current_len;
+}
+
+const DataRange = struct {
+    start: usize,
+    end: usize,
+};
+
+fn boundedDataRange(offset_raw: u32, size_raw: u32, expected_size: usize) Image.Error!DataRange {
+    const start: usize = @intCast(offset_raw);
+    if (start > expected_size) return error.InvalidData;
+
+    const requested_end = if (size_raw > 0)
+        std.math.add(usize, start, size_raw) catch std.math.maxInt(usize)
+    else
+        expected_size;
+
+    return .{
+        .start = start,
+        .end = @min(requested_end, expected_size),
+    };
+}
+
 /// An image that is still being loaded. The image should be initialized
 /// using init on the first chunk and then addData for each subsequent
 /// chunk. Once all chunks have been added, complete should be called
@@ -205,7 +240,7 @@ pub const LoadingImage = struct {
             // For these formats we have a size we must have.
             .gray, .gray_alpha, .rgb, .rgba => size: {
                 const bpp = command.Transmission.formatBpp(self.image.format);
-                break :size self.image.width * self.image.height * bpp;
+                break :size try expectedByteLen(self.image.width, self.image.height, bpp);
             },
         };
 
@@ -234,14 +269,10 @@ pub const LoadingImage = struct {
 
         // Our end size always uses the expected size so we cut off the
         // padding for mmap alignment.
-        const start: usize = @intCast(t.offset);
-        const end: usize = if (t.size > 0) @min(
-            @as(usize, @intCast(t.offset)) + @as(usize, @intCast(t.size)),
-            expected_size,
-        ) else expected_size;
+        const range = try boundedDataRange(t.offset, t.size, expected_size);
 
         assert(self.data.items.len == 0);
-        try self.data.appendSlice(alloc, map[start..end]);
+        try self.data.appendSlice(alloc, map[range.start..range.end]);
     }
 
     /// Reads the data from a temporary file and returns it. This allocates
@@ -361,7 +392,7 @@ pub const LoadingImage = struct {
         if (data.len == 0) return;
 
         // If our data would get too big, return an error
-        if (self.data.items.len + data.len > max_size) {
+        if (wouldExceedMaxSize(self.data.items.len, data.len)) {
             log.warn("image data too large max_size={}", .{max_size});
             return error.InvalidData;
         }
@@ -391,7 +422,8 @@ pub const LoadingImage = struct {
 
         // Data length must be what we expect
         const bpp = command.Transmission.formatBpp(img.format);
-        const expected_len = img.width * img.height * bpp;
+        const expected_len = try expectedByteLen(img.width, img.height, bpp);
+        if (expected_len > max_size) return error.InvalidData;
         const actual_len = self.data.items.len;
         if (actual_len != expected_len) {
             std.log.warn(
@@ -553,6 +585,40 @@ pub const Rect = struct {
     top_left: PageList.Pin,
     bottom_right: PageList.Pin,
 };
+
+test "image expected byte length checks overflow" {
+    try std.testing.expectEqual(
+        @as(usize, 24),
+        try expectedByteLen(3, 2, 4),
+    );
+    try std.testing.expectError(
+        error.DimensionsTooLarge,
+        expectedByteLen(std.math.maxInt(u32), std.math.maxInt(u32), 16),
+    );
+}
+
+test "image data max size checks overflow" {
+    try std.testing.expect(!wouldExceedMaxSize(0, max_size));
+    try std.testing.expect(!wouldExceedMaxSize(max_size - 1, 1));
+    try std.testing.expect(wouldExceedMaxSize(max_size, 1));
+    try std.testing.expect(wouldExceedMaxSize(std.math.maxInt(usize), 1));
+}
+
+test "image bounded data range checks offset and size" {
+    try std.testing.expectEqual(
+        DataRange{ .start = 2, .end = 7 },
+        try boundedDataRange(2, 5, 10),
+    );
+    try std.testing.expectEqual(
+        DataRange{ .start = 2, .end = 10 },
+        try boundedDataRange(2, 0, 10),
+    );
+    try std.testing.expectEqual(
+        DataRange{ .start = 8, .end = 10 },
+        try boundedDataRange(8, std.math.maxInt(u32), 10),
+    );
+    try std.testing.expectError(error.InvalidData, boundedDataRange(11, 1, 10));
+}
 
 // This specifically tests we ALLOW invalid RGB data because Kitty
 // documents that this should work.

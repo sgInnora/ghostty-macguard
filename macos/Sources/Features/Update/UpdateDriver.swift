@@ -137,10 +137,11 @@ class UpdateDriver: NSObject, SPUUserDriver {
             return
         }
 
+        let (progress, overflow) = downloading.progress.addingReportingOverflow(length)
         viewModel.state = .downloading(.init(
             cancel: downloading.cancel,
             expectedLength: downloading.expectedLength,
-            progress: downloading.progress + length))
+            progress: overflow ? UInt64.max : progress))
 
         if !hasUnobtrusiveTarget {
             standard.showDownloadDidReceiveData(ofLength: length)

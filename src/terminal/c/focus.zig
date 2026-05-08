@@ -1,7 +1,8 @@
 const std = @import("std");
 const lib = @import("../lib.zig");
 const terminal_focus = @import("../focus.zig");
-const Result = @import("result.zig").Result;
+const c_result = @import("result.zig");
+const Result = c_result.Result;
 
 pub fn encode(
     event: terminal_focus.Event,
@@ -14,7 +15,7 @@ pub fn encode(
         error.WriteFailed => {
             var discarding: std.Io.Writer.Discarding = .init(&.{});
             terminal_focus.encode(&discarding.writer, event) catch unreachable;
-            out_written.* = @intCast(discarding.count);
+            out_written.* = c_result.discardingCountToUsize(discarding.count);
             return .out_of_space;
         },
     };

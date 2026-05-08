@@ -29,11 +29,21 @@ extension Ghostty {
             "show_gtk_inspector",
         ]
 
-        init(cValue: ghostty_command_s) {
-            self.title = String(cString: cValue.title)
-            self.description = String(cString: cValue.description)
-            self.action = String(cString: cValue.action)
-            self.actionKey = String(cString: cValue.action_key)
+        init?(cValue: ghostty_command_s) {
+            guard let title = Ghostty.cString(cValue.title),
+                  !title.isEmpty,
+                  let description = Ghostty.cString(cValue.description),
+                  let action = Ghostty.cString(cValue.action),
+                  !action.isEmpty,
+                  let actionKey = Ghostty.cString(cValue.action_key),
+                  !actionKey.isEmpty else {
+                return nil
+            }
+
+            self.title = title
+            self.description = description
+            self.action = action
+            self.actionKey = actionKey
         }
     }
 }

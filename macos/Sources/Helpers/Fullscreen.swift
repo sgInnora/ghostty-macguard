@@ -292,17 +292,18 @@ class NonNativeFullscreen: FullscreenBase, FullscreenStyle {
         // fullscreen removes the window from the tab group.
         if let tabGroup = savedState.tabGroup,
            let tabIndex = savedState.tabGroupIndex,
-            !tabGroup.windows.isEmpty {
+           let firstWindow = tabGroup.windows.first,
+           let lastWindow = tabGroup.windows.last {
             if tabIndex == 0 {
                 // We were previously the first tab. Add it before ("below")
                 // the first window in the tab group currently.
-                tabGroup.windows.first!.addTabbedWindowSafely(window, ordered: .below)
+                firstWindow.addTabbedWindowSafely(window, ordered: .below)
             } else if tabIndex <= tabGroup.windows.count {
                 // We were somewhere in the middle
                 tabGroup.windows[tabIndex - 1].addTabbedWindowSafely(window, ordered: .above)
             } else {
                 // We were at the end
-                tabGroup.windows.last!.addTabbedWindowSafely(window, ordered: .below)
+                lastWindow.addTabbedWindowSafely(window, ordered: .below)
             }
         }
 

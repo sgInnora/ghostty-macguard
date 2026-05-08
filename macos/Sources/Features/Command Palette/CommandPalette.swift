@@ -57,6 +57,14 @@ struct CommandOption: Identifiable, Hashable {
     }
 }
 
+private func selectedListIndex(_ selectedIndex: UInt?, count: Int) -> Int? {
+    guard count > 0,
+          let selectedIndex else { return nil }
+    guard let index = Int(exactly: selectedIndex),
+          index < count else { return count - 1 }
+    return index
+}
+
 struct CommandPaletteView: View {
     @Binding var isPresented: Bool
     var backgroundColor: Color = Color(nsColor: .windowBackgroundColor)
@@ -83,21 +91,22 @@ struct CommandPaletteView: View {
             }
 
             // Sort by color match score (higher scores first), then maintain original order
-            return filtered.sorted { a, b in
-                let scoreA = colorMatchScore(for: a.leadingColor, query: query)
-                let scoreB = colorMatchScore(for: b.leadingColor, query: query)
+            return filtered.enumerated().sorted { a, b in
+                let scoreA = colorMatchScore(for: a.element.leadingColor, query: query)
+                let scoreB = colorMatchScore(for: b.element.leadingColor, query: query)
+                if scoreA == scoreB {
+                    return a.offset < b.offset
+                }
                 return scoreA > scoreB
-            }
+            }.map(\.element)
         }
     }
 
     var selectedOption: CommandOption? {
-        guard let selectedIndex else { return nil }
-        return if selectedIndex < filteredOptions.count {
-            filteredOptions[Int(selectedIndex)]
-        } else {
-            filteredOptions.last
+        guard let index = selectedListIndex(selectedIndex, count: filteredOptions.count) else {
+            return nil
         }
+        return filteredOptions[index]
     }
 
     var body: some View {
@@ -304,15 +313,9 @@ private struct CommandTable: View {
                             CommandRow(
                                 option: option,
                                 query: query,
-                                isSelected: {
-                                    if let selected = selectedIndex {
-                                        return selected == index ||
-                                            (selected >= options.count &&
-                                                index == options.count - 1)
-                                    } else {
-                                        return false
-                                    }
-                                }(),
+                                isSelected: selectedListIndex(
+                                    selectedIndex,
+                                    count: options.count) == index,
                                 hoveredID: $hoveredOptionID
                             ) {
                                 action(option)
@@ -323,10 +326,10 @@ private struct CommandTable: View {
                 }
                 .frame(maxHeight: 200)
                 .onChange(of: selectedIndex) { _ in
-                    guard let selectedIndex,
-                          selectedIndex < options.count else { return }
-                    proxy.scrollTo(
-                        options[Int(selectedIndex)].id)
+                    guard let index = selectedListIndex(
+                        selectedIndex,
+                        count: options.count) else { return }
+                    proxy.scrollTo(options[index].id)
                 }
             }
         }

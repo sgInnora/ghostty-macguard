@@ -18,6 +18,15 @@ extension Ghostty {
         /// True if the configuration is loaded
         var loaded: Bool { config != nil }
 
+        private static func clampedFinite(
+            _ value: Double,
+            default defaultValue: Double,
+            to range: ClosedRange<Double>
+        ) -> Double {
+            guard value.isFinite else { return defaultValue }
+            return Swift.min(Swift.max(value, range.lowerBound), range.upperBound)
+        }
+
         /// Return the errors found while loading the configuration.
         var errors: [String] {
             guard let cfg = self.config else { return [] }
@@ -26,7 +35,7 @@ extension Ghostty {
             let diagsCount = ghostty_config_diagnostics_count(cfg)
             for i in 0..<diagsCount {
                 let diag = ghostty_config_get_diagnostic(cfg, UInt32(i))
-                let message = String(cString: diag.message)
+                let message = Ghostty.cString(diag.message) ?? ""
                 diags.append(message)
             }
 
@@ -99,7 +108,7 @@ extension Ghostty {
                 var diags: [String] = []
                 for i in 0..<diagsCount {
                     let diag = ghostty_config_get_diagnostic(cfg, UInt32(i))
-                    let message = String(cString: diag.message)
+                    let message = Ghostty.cString(diag.message) ?? ""
                     diags.append(message)
                     logger.warning("config error: \(message)")
                 }
@@ -130,6 +139,13 @@ extension Ghostty {
         /// details on what each means. We only add documentation if there is a strange conversion
         /// due to the embedded library and Swift.
 
+        private func stringValue(_ key: String) -> String? {
+            guard let config = self.config else { return nil }
+            var v: UnsafePointer<Int8>?
+            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return nil }
+            return Ghostty.cString(v)
+        }
+
         var bellFeatures: BellFeatures {
             guard let config = self.config else { return .init() }
             var v: CUnsignedInt = 0
@@ -143,7 +159,7 @@ extension Ghostty {
             var v = ghostty_config_path_s()
             let key = "bell-audio-path"
             guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return nil }
-            let path = String(cString: v.path)
+            let path = Ghostty.cString(v.path) ?? ""
             return path.isEmpty ? nil : ConfigPath(path: path, optional: v.optional)
         }
 
@@ -152,16 +168,12 @@ extension Ghostty {
             var v: Double = 0.5
             let key = "bell-audio-volume"
             _ = ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8)))
-            return Float(v)
+            return Float(Self.clampedFinite(v, default: 0.5, to: 0...1))
         }
 
         var notifyOnCommandFinish: NotifyOnCommandFinish {
-            guard let config = self.config else { return .never }
-            var v: UnsafePointer<Int8>?
-            let key = "notify-on-command-finish"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return .never }
-            guard let ptr = v else { return .never }
-            return NotifyOnCommandFinish(rawValue: String(cString: ptr)) ?? .never
+            guard let str = stringValue("notify-on-command-finish") else { return .never }
+            return NotifyOnCommandFinish(rawValue: str) ?? .never
         }
 
         var notifyOnCommandFinishAction: NotifyOnCommandFinishAction {
@@ -185,7 +197,7 @@ extension Ghostty {
             guard let config = self.config else { return .init() }
             var v: CUnsignedInt = 0
             let key = "split-preserve-zoom"
-            guard ghostty_config_get(config, &v, key, UInt(key.count)) else { return .init() }
+            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return .init() }
             return .init(rawValue: v)
         }
 
@@ -206,21 +218,11 @@ extension Ghostty {
         }
 
         var title: String? {
-            guard let config = self.config else { return nil }
-            var v: UnsafePointer<Int8>?
-            let key = "title"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return nil }
-            guard let ptr = v else { return nil }
-            return String(cString: ptr)
+            stringValue("title")
         }
 
         var windowSaveState: String {
-            guard let config = self.config else { return "" }
-            var v: UnsafePointer<Int8>?
-            let key = "window-save-state"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return "" }
-            guard let ptr = v else { return "" }
-            return String(cString: ptr)
+            stringValue("window-save-state") ?? ""
         }
 
         var windowPositionX: Int16? {
@@ -238,32 +240,17 @@ extension Ghostty {
         }
 
         var windowNewTabPosition: String {
-            guard let config = self.config else { return "" }
-            var v: UnsafePointer<Int8>?
-            let key = "window-new-tab-position"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return "" }
-            guard let ptr = v else { return "" }
-            return String(cString: ptr)
+            stringValue("window-new-tab-position") ?? ""
         }
 
         var windowDecorations: Bool {
             let defaultValue = true
-            guard let config = self.config else { return defaultValue }
-            var v: UnsafePointer<Int8>?
-            let key = "window-decoration"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return defaultValue }
-            guard let ptr = v else { return defaultValue }
-            let str = String(cString: ptr)
+            guard let str = stringValue("window-decoration") else { return defaultValue }
             return WindowDecoration(rawValue: str)?.enabled() ?? defaultValue
         }
 
         var windowTheme: String? {
-            guard let config = self.config else { return nil }
-            var v: UnsafePointer<Int8>?
-            let key = "window-theme"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return nil }
-            guard let ptr = v else { return nil }
-            return String(cString: ptr)
+            stringValue("window-theme")
         }
 
         var windowStepResize: Bool {
@@ -279,12 +266,7 @@ extension Ghostty {
         /// native and non-native fullscreen modes.
         #if canImport(AppKit)
         var windowFullscreen: FullscreenMode? {
-            guard let config = self.config else { return nil }
-            var v: UnsafePointer<Int8>?
-            let key = "fullscreen"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return nil }
-            guard let ptr = v else { return nil }
-            let str = String(cString: ptr)
+            guard let str = stringValue("fullscreen") else { return nil }
             return switch str {
             case "false":
                 nil
@@ -302,12 +284,7 @@ extension Ghostty {
         }
         #else
         var windowFullscreen: Bool {
-            guard let config = self.config else { return false }
-            var v: UnsafePointer<Int8>?
-            let key = "fullscreen"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return false }
-            guard let ptr = v else { return false }
-            let str = String(cString: ptr)
+            guard let str = stringValue("fullscreen") else { return false }
             return str != "false"
         }
         #endif
@@ -317,12 +294,7 @@ extension Ghostty {
         #if canImport(AppKit)
         var windowFullscreenMode: FullscreenMode {
             let defaultValue: FullscreenMode = .native
-            guard let config = self.config else { return defaultValue }
-            var v: UnsafePointer<Int8>?
-            let key = "macos-non-native-fullscreen"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return defaultValue }
-            guard let ptr = v else { return defaultValue }
-            let str = String(cString: ptr)
+            guard let str = stringValue("macos-non-native-fullscreen") else { return defaultValue }
             return switch str {
             case "false":
                     .native
@@ -339,54 +311,30 @@ extension Ghostty {
         #endif
 
         var windowTitleFontFamily: String? {
-            guard let config = self.config else { return nil }
-            var v: UnsafePointer<Int8>?
-            let key = "window-title-font-family"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return nil }
-            guard let ptr = v else { return nil }
-            return String(cString: ptr)
+            stringValue("window-title-font-family")
         }
 
         var macosWindowButtons: MacOSWindowButtons {
             let defaultValue = MacOSWindowButtons.visible
-            guard let config = self.config else { return defaultValue }
-            var v: UnsafePointer<Int8>?
-            let key = "macos-window-buttons"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return defaultValue }
-            guard let ptr = v else { return defaultValue }
-            let str = String(cString: ptr)
+            guard let str = stringValue("macos-window-buttons") else { return defaultValue }
             return MacOSWindowButtons(rawValue: str) ?? defaultValue
         }
 
         var macosTitlebarStyle: MacOSTitlebarStyle {
             let defaultValue = MacOSTitlebarStyle.transparent
-            guard let config = self.config else { return defaultValue }
-            var v: UnsafePointer<Int8>?
-            let key = "macos-titlebar-style"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return defaultValue }
-            guard let ptr = v else { return defaultValue }
-            return MacOSTitlebarStyle(rawValue: String(cString: ptr)) ?? defaultValue
+            guard let str = stringValue("macos-titlebar-style") else { return defaultValue }
+            return MacOSTitlebarStyle(rawValue: str) ?? defaultValue
         }
 
         var macosTitlebarProxyIcon: MacOSTitlebarProxyIcon {
             let defaultValue = MacOSTitlebarProxyIcon.visible
-            guard let config = self.config else { return defaultValue }
-            var v: UnsafePointer<Int8>?
-            let key = "macos-titlebar-proxy-icon"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return defaultValue }
-            guard let ptr = v else { return defaultValue }
-            let str = String(cString: ptr)
+            guard let str = stringValue("macos-titlebar-proxy-icon") else { return defaultValue }
             return MacOSTitlebarProxyIcon(rawValue: str) ?? defaultValue
         }
 
         var macosDockDropBehavior: MacDockDropBehavior {
             let defaultValue = MacDockDropBehavior.new_tab
-            guard let config = self.config else { return defaultValue }
-            var v: UnsafePointer<Int8>?
-            let key = "macos-dock-drop-behavior"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return defaultValue }
-            guard let ptr = v else { return defaultValue }
-            let str = String(cString: ptr)
+            guard let str = stringValue("macos-dock-drop-behavior") else { return defaultValue }
             return MacDockDropBehavior(rawValue: str) ?? defaultValue
         }
 
@@ -400,24 +348,15 @@ extension Ghostty {
 
         var macosIcon: MacOSIcon {
             let defaultValue = MacOSIcon.official
-            guard let config = self.config else { return defaultValue }
-            var v: UnsafePointer<Int8>?
-            let key = "macos-icon"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return defaultValue }
-            guard let ptr = v else { return defaultValue }
-            let str = String(cString: ptr)
+            guard let str = stringValue("macos-icon") else { return defaultValue }
             return MacOSIcon(rawValue: str) ?? defaultValue
         }
 
         var macosCustomIcon: String {
             #if os(macOS)
             let defaultValue = NSString("~/.config/ghostty/Ghostty.icns").expandingTildeInPath
-            guard let config = self.config else { return defaultValue }
-            var v: UnsafePointer<Int8>?
-            let key = "macos-custom-icon"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return defaultValue }
-            guard let ptr = v else { return defaultValue }
-            guard let path = NSString(utf8String: ptr) else { return defaultValue }
+            guard let str = stringValue("macos-custom-icon") else { return defaultValue }
+            let path = NSString(string: str)
             return path.expandingTildeInPath
             #else
             return ""
@@ -426,12 +365,7 @@ extension Ghostty {
 
         var macosIconFrame: MacOSIconFrame {
             let defaultValue = MacOSIconFrame.aluminum
-            guard let config = self.config else { return defaultValue }
-            var v: UnsafePointer<Int8>?
-            let key = "macos-icon-frame"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return defaultValue }
-            guard let ptr = v else { return defaultValue }
-            let str = String(cString: ptr)
+            guard let str = stringValue("macos-icon-frame") else { return defaultValue }
             return MacOSIconFrame(rawValue: str) ?? defaultValue
         }
 
@@ -448,18 +382,13 @@ extension Ghostty {
             var v: ghostty_config_color_list_s = .init()
             let key = "macos-icon-screen-color"
             guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return nil }
-            guard v.len > 0 else { return nil }
-            let buffer = UnsafeBufferPointer(start: v.colors, count: v.len)
+            guard v.len > 0, let colors = v.colors else { return nil }
+            let buffer = UnsafeBufferPointer(start: colors, count: v.len)
             return buffer.map { .init(ghostty: $0) }
         }
 
         var macosHidden: MacHidden {
-            guard let config = self.config else { return .never }
-            var v: UnsafePointer<Int8>?
-            let key = "macos-hidden"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return .never }
-            guard let ptr = v else { return .never }
-            let str = String(cString: ptr)
+            guard let str = stringValue("macos-hidden") else { return .never }
             return MacHidden(rawValue: str) ?? .never
         }
 
@@ -496,7 +425,7 @@ extension Ghostty {
             var v: Double = 1
             let key = "background-opacity"
             _ = ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8)))
-            return v
+            return Self.clampedFinite(v, default: 1, to: 0...1)
         }
 
         var backgroundBlur: BackgroundBlur {
@@ -512,7 +441,7 @@ extension Ghostty {
             var opacity: Double = 0.85
             let key = "unfocused-split-opacity"
             _ = ghostty_config_get(config, &opacity, key, UInt(key.lengthOfBytes(using: .utf8)))
-            return 1 - opacity
+            return 1 - Self.clampedFinite(opacity, default: 0.7, to: 0.15...1)
         }
 
         var unfocusedSplitFill: Color {
@@ -554,22 +483,12 @@ extension Ghostty {
 
         #if canImport(AppKit)
         var quickTerminalPosition: QuickTerminalPosition {
-            guard let config = self.config else { return .top }
-            var v: UnsafePointer<Int8>?
-            let key = "quick-terminal-position"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return .top }
-            guard let ptr = v else { return .top }
-            let str = String(cString: ptr)
+            guard let str = stringValue("quick-terminal-position") else { return .top }
             return QuickTerminalPosition(rawValue: str) ?? .top
         }
 
         var quickTerminalScreen: QuickTerminalScreen {
-            guard let config = self.config else { return .main }
-            var v: UnsafePointer<Int8>?
-            let key = "quick-terminal-screen"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return .main }
-            guard let ptr = v else { return .main }
-            let str = String(cString: ptr)
+            guard let str = stringValue("quick-terminal-screen") else { return .main }
             return QuickTerminalScreen(fromGhosttyConfig: str) ?? .main
         }
 
@@ -578,6 +497,7 @@ extension Ghostty {
             var v: Double = 0.2
             let key = "quick-terminal-animation-duration"
             _ = ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8)))
+            guard v.isFinite, v >= 0 else { return 0.2 }
             return v
         }
 
@@ -590,12 +510,7 @@ extension Ghostty {
         }
 
         var quickTerminalSpaceBehavior: QuickTerminalSpaceBehavior {
-            guard let config = self.config else { return .move }
-            var v: UnsafePointer<Int8>?
-            let key = "quick-terminal-space-behavior"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return .move }
-            guard let ptr = v else { return .move }
-            let str = String(cString: ptr)
+            guard let str = stringValue("quick-terminal-space-behavior") else { return .move }
             return QuickTerminalSpaceBehavior(fromGhosttyConfig: str) ?? .move
         }
 
@@ -609,23 +524,13 @@ extension Ghostty {
         #endif
 
         var resizeOverlay: ResizeOverlay {
-            guard let config = self.config else { return .after_first }
-            var v: UnsafePointer<Int8>?
-            let key = "resize-overlay"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return .after_first }
-            guard let ptr = v else { return .after_first }
-            let str = String(cString: ptr)
+            guard let str = stringValue("resize-overlay") else { return .after_first }
             return ResizeOverlay(rawValue: str) ?? .after_first
         }
 
         var resizeOverlayPosition: ResizeOverlayPosition {
             let defaultValue = ResizeOverlayPosition.center
-            guard let config = self.config else { return defaultValue }
-            var v: UnsafePointer<Int8>?
-            let key = "resize-overlay-position"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return defaultValue }
-            guard let ptr = v else { return defaultValue }
-            let str = String(cString: ptr)
+            guard let str = stringValue("resize-overlay-position") else { return defaultValue }
             return ResizeOverlayPosition(rawValue: str) ?? defaultValue
         }
 
@@ -646,23 +551,12 @@ extension Ghostty {
         }
 
         var autoUpdate: AutoUpdate? {
-            guard let config = self.config else { return nil }
-            var v: UnsafePointer<Int8>?
-            let key = "auto-update"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return nil }
-            guard let ptr = v else { return nil }
-            let str = String(cString: ptr)
-            return AutoUpdate(rawValue: str)
+            stringValue("auto-update").flatMap(AutoUpdate.init(rawValue:))
         }
 
         var autoUpdateChannel: AutoUpdateChannel {
             let defaultValue = AutoUpdateChannel.stable
-            guard let config = self.config else { return defaultValue }
-            var v: UnsafePointer<Int8>?
-            let key = "auto-update-channel"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return defaultValue }
-            guard let ptr = v else { return defaultValue }
-            let str = String(cString: ptr)
+            guard let str = stringValue("auto-update-channel") else { return defaultValue }
             return AutoUpdateChannel(rawValue: str) ?? defaultValue
         }
 
@@ -700,12 +594,7 @@ extension Ghostty {
 
         var macosShortcuts: MacShortcuts {
             let defaultValue = MacShortcuts.ask
-            guard let config = self.config else { return defaultValue }
-            var v: UnsafePointer<Int8>?
-            let key = "macos-shortcuts"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return defaultValue }
-            guard let ptr = v else { return defaultValue }
-            let str = String(cString: ptr)
+            guard let str = stringValue("macos-shortcuts") else { return defaultValue }
             return MacShortcuts(rawValue: str) ?? defaultValue
         }
 
@@ -721,12 +610,7 @@ extension Ghostty {
 
         var scrollbar: Scrollbar {
             let defaultValue = Scrollbar.system
-            guard let config = self.config else { return defaultValue }
-            var v: UnsafePointer<Int8>?
-            let key = "scrollbar"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return defaultValue }
-            guard let ptr = v else { return defaultValue }
-            let str = String(cString: ptr)
+            guard let str = stringValue("scrollbar") else { return defaultValue }
             return Scrollbar(rawValue: str) ?? defaultValue
         }
 
@@ -735,9 +619,9 @@ extension Ghostty {
             var v: ghostty_config_command_list_s = .init()
             let key = "command-palette-entry"
             guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return [] }
-            guard v.len > 0 else { return [] }
-            let buffer = UnsafeBufferPointer(start: v.commands, count: v.len)
-            return buffer.map { Ghostty.Command(cValue: $0) }
+            guard v.len > 0, let commands = v.commands else { return [] }
+            let buffer = UnsafeBufferPointer(start: commands, count: v.len)
+            return buffer.compactMap { Ghostty.Command(cValue: $0) }
         }
 
         var progressStyle: Bool {

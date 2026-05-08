@@ -25,7 +25,7 @@ extension NSMenu {
 
         let insertionIndex = idx + 1
         insertItem(item, at: insertionIndex)
-        return UInt(insertionIndex)
+        return UInt(exactly: insertionIndex)
     }
 
     /// Removes all menu items whose identifier is in the given set.

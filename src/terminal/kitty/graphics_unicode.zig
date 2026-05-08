@@ -127,6 +127,22 @@ pub const Placement = struct {
         PlacementMissingPlacement,
     };
 
+    fn pixelFloat(cells: u32, cell_size: u32) f64 {
+        return @as(f64, @floatFromInt(cells)) *
+            @as(f64, @floatFromInt(cell_size));
+    }
+
+    fn pixelU32(value: f64) Error!u32 {
+        const rounded = @round(value);
+        if (!std.math.isFinite(rounded) or rounded < 0) {
+            return Error.PlacementGridOutOfBounds;
+        }
+
+        const max: f64 = @floatFromInt(std.math.maxInt(u32));
+        if (rounded > max) return Error.PlacementGridOutOfBounds;
+        return @intFromFloat(rounded);
+    }
+
     /// Take this virtual placement and convert it to a render placement.
     pub fn renderPlacement(
         self: *const Placement,
@@ -144,6 +160,11 @@ pub const Placement = struct {
 
         // Determine the grid size that this virtual placement fits into.
         const p_grid = try self.grid(storage, img, cell_width, cell_height);
+        if (p_grid.rows == 0 or p_grid.columns == 0 or
+            cell_width == 0 or cell_height == 0)
+        {
+            return Error.PlacementGridOutOfBounds;
+        }
 
         // From here on out we switch to floating point math. These are
         // constants that we'll reference repeatedly.
@@ -164,8 +185,8 @@ pub const Placement = struct {
             x_scale: f64 = 0,
             y_scale: f64 = 0,
         } = scale: {
-            const p_rows_px: f64 = @floatFromInt(p_grid.rows * cell_height);
-            const p_cols_px: f64 = @floatFromInt(p_grid.columns * cell_width);
+            const p_rows_px = pixelFloat(p_grid.rows, cell_height);
+            const p_cols_px = pixelFloat(p_grid.columns, cell_width);
             if (img_width_f64 * p_rows_px > img_height_f64 * p_cols_px) {
                 // Image is wider than the grid, fit width and center height
                 const x_scale = p_cols_px / @max(img_width_f64, 1);
@@ -250,8 +271,8 @@ pub const Placement = struct {
         } = dest: {
             var x_offset: f64 = 0;
             var y_offset: f64 = 0;
-            var width: f64 = @floatFromInt(self.width * cell_width);
-            var height: f64 = @floatFromInt(self.height * cell_height);
+            var width: f64 = pixelFloat(self.width, cell_width);
+            var height: f64 = pixelFloat(self.height, cell_height);
 
             if (img_scale_source.y < img_scaled.y_offset) {
                 // If our source rect y is within the offset area, we need to
@@ -270,8 +291,8 @@ pub const Placement = struct {
                     img_scale_source.height = img_height_f64;
                     height = img_height_f64 * p_scale.y_scale;
                 }
-            } else if (img_scale_source.y + img_scale_source.height >
-                img_scaled.height - img_scaled.y_offset)
+            } else if (img_scale_source.height >
+                img_scaled.height - img_scaled.y_offset - img_scale_source.y)
             {
                 // if our y is in our bottom offset area, we need to shorten the
                 // source to fit in the cell.
@@ -300,8 +321,8 @@ pub const Placement = struct {
                     img_scale_source.width = img_width_f64;
                     width = img_width_f64 * p_scale.x_scale;
                 }
-            } else if (img_scale_source.x + img_scale_source.width >
-                img_scaled.width - img_scaled.x_offset)
+            } else if (img_scale_source.width >
+                img_scaled.width - img_scaled.x_offset - img_scale_source.x)
             {
                 // if our x is in our right offset area, we need to shorten the
                 // source to fit in the cell.
@@ -339,14 +360,14 @@ pub const Placement = struct {
 
         return .{
             .top_left = self.pin,
-            .offset_x = @intFromFloat(@round(p_dest.x_offset)),
-            .offset_y = @intFromFloat(@round(p_dest.y_offset)),
-            .source_x = @intFromFloat(@round(img_scale_source.x)),
-            .source_y = @intFromFloat(@round(img_scale_source.y)),
-            .source_width = @intFromFloat(@round(img_scale_source.width)),
-            .source_height = @intFromFloat(@round(img_scale_source.height)),
-            .dest_width = @intFromFloat(@round(p_dest.width)),
-            .dest_height = @intFromFloat(@round(p_dest.height)),
+            .offset_x = try pixelU32(p_dest.x_offset),
+            .offset_y = try pixelU32(p_dest.y_offset),
+            .source_x = try pixelU32(img_scale_source.x),
+            .source_y = try pixelU32(img_scale_source.y),
+            .source_width = try pixelU32(img_scale_source.width),
+            .source_height = try pixelU32(img_scale_source.height),
+            .dest_width = try pixelU32(p_dest.width),
+            .dest_height = try pixelU32(p_dest.height),
         };
     }
 
@@ -881,6 +902,25 @@ test "unicode diacritic" {
     // Some spot checks based on Kitty behavior
     try testing.expectEqual(30, getIndex(0x483).?);
     try testing.expectEqual(294, getIndex(0x1d242).?);
+}
+
+test "unicode render placement pixel conversion guards" {
+    try testing.expectEqual(@as(f64, 12), Placement.pixelFloat(3, 4));
+    try testing.expectEqual(@as(u32, 3), try Placement.pixelU32(3.4));
+    try testing.expectEqual(@as(u32, 4), try Placement.pixelU32(3.5));
+
+    try testing.expectError(
+        Placement.Error.PlacementGridOutOfBounds,
+        Placement.pixelU32(-1),
+    );
+    try testing.expectError(
+        Placement.Error.PlacementGridOutOfBounds,
+        Placement.pixelU32(std.math.nan(f64)),
+    );
+    try testing.expectError(
+        Placement.Error.PlacementGridOutOfBounds,
+        Placement.pixelU32(@as(f64, @floatFromInt(std.math.maxInt(u32))) + 1),
+    );
 }
 
 test "unicode placement: none" {

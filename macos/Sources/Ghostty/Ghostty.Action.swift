@@ -17,7 +17,7 @@ extension Ghostty.Action {
             case palette(index: UInt8)
         }
 
-        init(c: ghostty_action_color_change_s) {
+        init?(c: ghostty_action_color_change_s) {
             switch c.kind {
             case GHOSTTY_ACTION_COLOR_KIND_FOREGROUND:
                 self.kind = .foreground
@@ -26,7 +26,8 @@ extension Ghostty.Action {
             case GHOSTTY_ACTION_COLOR_KIND_CURSOR:
                 self.kind = .cursor
             default:
-                self.kind = .palette(index: UInt8(c.kind.rawValue))
+                guard let paletteIndex = UInt8(exactly: c.kind.rawValue) else { return nil }
+                self.kind = .palette(index: paletteIndex)
             }
 
             self.color = Color(red: Double(c.r) / 255, green: Double(c.g) / 255, blue: Double(c.b) / 255)
@@ -62,15 +63,13 @@ extension Ghostty.Action {
         let kind: Kind
         let url: String
 
-        init(c: ghostty_action_open_url_s) {
+        init?(c: ghostty_action_open_url_s) {
             self.kind = Kind(c.kind)
-
-            if let urlCString = c.url {
-                let data = Data(bytes: urlCString, count: Int(c.len))
-                self.url = String(data: data, encoding: .utf8) ?? ""
-            } else {
-                self.url = ""
+            guard let url = Ghostty.utf8String(bytes: c.url, count: c.len),
+                  !url.isEmpty else {
+                return nil
             }
+            self.url = url
         }
     }
 
@@ -120,11 +119,7 @@ extension Ghostty.Action {
         let needle: String?
 
         init(c: ghostty_action_start_search_s) {
-            if let needleCString = c.needle {
-                self.needle = String(cString: needleCString)
-            } else {
-                self.needle = nil
-            }
+            self.needle = Ghostty.cString(c.needle)
         }
     }
 
@@ -150,8 +145,12 @@ extension Ghostty.Action {
         init?(c: ghostty_action_key_table_s) {
             switch c.tag {
             case GHOSTTY_KEY_TABLE_ACTIVATE:
-                let data = Data(bytes: c.value.activate.name, count: c.value.activate.len)
-                let name = String(data: data, encoding: .utf8) ?? ""
+                guard let name = Ghostty.utf8String(
+                    bytes: c.value.activate.name,
+                    count: c.value.activate.len),
+                      !name.isEmpty else {
+                    return nil
+                }
                 self = .activate(name: name)
             case GHOSTTY_KEY_TABLE_DEACTIVATE:
                 self = .deactivate
@@ -168,6 +167,10 @@ extension Ghostty.Action {
 extension Ghostty.Action.ProgressReport {
     init(c: ghostty_action_progress_report_s) {
         self.state = State(c.state)
-        self.progress = c.progress >= 0 ? UInt8(c.progress) : nil
+        if c.progress >= 0, c.progress <= 100 {
+            self.progress = UInt8(exactly: c.progress)
+        } else {
+            self.progress = nil
+        }
     }
 }

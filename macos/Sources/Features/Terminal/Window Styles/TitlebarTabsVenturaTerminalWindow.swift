@@ -210,7 +210,13 @@ class TitlebarTabsVenturaTerminalWindow: TerminalWindow {
         guard let newTabButtonImageView = newTabButton.firstDescendant(withClassName: "NSImageView") as? NSImageView else { return }
         guard let newTabButtonImage = newTabButtonImageView.image else { return }
 
-        let imageLayer = newTabButtonImageLayer ?? VibrantLayer(forAppearance: isLightTheme ? .light : .dark)!
+        let imageLayer: VibrantLayer
+        if let existingLayer = newTabButtonImageLayer {
+            imageLayer = existingLayer
+        } else {
+            guard let newLayer = VibrantLayer(forAppearance: isLightTheme ? .light : .dark) else { return }
+            imageLayer = newLayer
+        }
         imageLayer.frame = NSRect(origin: NSPoint(x: newTabButton.bounds.midX - newTabButtonImage.size.width/2, y: newTabButton.bounds.midY - newTabButtonImage.size.height/2), size: newTabButtonImage.size)
         imageLayer.contentsGravity = .resizeAspect
         imageLayer.opacity = 0.5
@@ -218,7 +224,7 @@ class TitlebarTabsVenturaTerminalWindow: TerminalWindow {
         newTabButtonImageLayer = imageLayer
 
         newTabButton.layer?.sublayers?.first(where: { $0.className == "VibrantLayer" })?.removeFromSuperlayer()
-        newTabButton.layer?.addSublayer(newTabButtonImageLayer!)
+        newTabButton.layer?.addSublayer(imageLayer)
 	}
 
 	private func updateTabsForVeryDarkBackgrounds() {
@@ -322,10 +328,11 @@ class TitlebarTabsVenturaTerminalWindow: TerminalWindow {
         toolbar = terminalToolbar
         toolbarStyle = .unifiedCompact
         if let resetZoomItem = terminalToolbar.items.first(where: { $0.itemIdentifier == .resetZoom }) {
-            resetZoomItem.view = resetZoomToolbarButton
-            resetZoomItem.view!.removeConstraints(resetZoomItem.view!.constraints)
-            resetZoomItem.view!.widthAnchor.constraint(equalToConstant: 22).isActive = true
-            resetZoomItem.view!.heightAnchor.constraint(equalToConstant: 20).isActive = true
+            let resetZoomView = resetZoomToolbarButton
+            resetZoomItem.view = resetZoomView
+            resetZoomView.removeConstraints(resetZoomView.constraints)
+            resetZoomView.widthAnchor.constraint(equalToConstant: 22).isActive = true
+            resetZoomView.heightAnchor.constraint(equalToConstant: 20).isActive = true
         }
     }
 
@@ -377,7 +384,7 @@ class TitlebarTabsVenturaTerminalWindow: TerminalWindow {
     }
 
     override func removeTitlebarAccessoryViewController(at index: Int) {
-        let isTabBar = titlebarAccessoryViewControllers[index].identifier == Self.tabBarIdentifier
+        let isTabBar = titlebarAccessoryViewControllers[safe: index]?.identifier == Self.tabBarIdentifier
         super.removeTitlebarAccessoryViewController(at: index)
         if isTabBar {
             resetCustomTabBarViews()
@@ -550,7 +557,7 @@ private class WindowButtonsBackdropView: NSView {
                 overlayLayer.isHidden = isHighlighted
                 layer?.backgroundColor = .clear
             } else {
-				let systemOverlayColor = NSColor(cgColor: CGColor(genericGrayGamma2_2Gray: 0.0, alpha: 0.45))!
+				let systemOverlayColor = NSColor(calibratedWhite: 0.0, alpha: 0.45)
 				let titlebarBackgroundColor = terminalWindow.titlebarColor.blended(withFraction: 1, of: systemOverlayColor)
 
 				let highlightedColor = terminalWindow.hasVeryDarkBackground ? terminalWindow.backgroundColor : .clear
@@ -572,12 +579,13 @@ private class WindowButtonsBackdropView: NSView {
         super.init(frame: .zero)
 
         wantsLayer = true
+        guard let layer else { return }
 
-        overlayLayer.frame = layer!.bounds
+        overlayLayer.frame = layer.bounds
         overlayLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         overlayLayer.backgroundColor = CGColor(genericGrayGamma2_2Gray: 0.95, alpha: 1)
 
-        layer?.addSublayer(overlayLayer)
+        layer.addSublayer(overlayLayer)
     }
 }
 

@@ -181,7 +181,7 @@ fn prettyPrint(alloc: Allocator, keys: [][]const u8) !u8 {
                 .{ .col_offset = result.col },
             );
             // add the gutter if needed
-            if (j + 1 < columns) {
+            if (columns - j > 1) {
                 result = win.printSegment(
                     .{
                         .text = "  ",

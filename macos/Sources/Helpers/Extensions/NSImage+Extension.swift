@@ -1,20 +1,33 @@
 import Cocoa
 
 extension NSImage {
+    private var ghosttyRenderableSize: NSSize? {
+        guard size.width.isFinite,
+              size.height.isFinite,
+              size.width >= 1,
+              size.height >= 1,
+              size.width <= CGFloat(Int.max),
+              size.height <= CGFloat(Int.max) else { return nil }
+
+        return size
+    }
+
     /// Combine multiple images with the given blend modes. This is useful given a set
     /// of layers to create a final rasterized image.
     static func combine(images: [NSImage], blendingModes: [CGBlendMode]) -> NSImage? {
         guard images.count == blendingModes.count else { return nil }
-        guard images.count > 0 else { return nil }
+        guard let firstImage = images.first else { return nil }
 
         // The final size will be the same size as our first image.
-        let size = images.first!.size
+        guard let size = firstImage.ghosttyRenderableSize else { return nil }
+        let width = Int(size.width)
+        let height = Int(size.height)
 
         // Create a bitmap context manually
         guard let bitmapContext = CGContext(
             data: nil,
-            width: Int(size.width),
-            height: Int(size.height),
+            width: width,
+            height: height,
             bitsPerComponent: 8,
             bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(),
@@ -47,6 +60,7 @@ extension NSImage {
 
     /// Apply a gradient onto this image, using this image as a mask.
     func gradient(colors: [NSColor]) -> NSImage? {
+        guard let size = ghosttyRenderableSize else { return nil }
         let resultImage = NSImage(size: size)
         resultImage.lockFocus()
         defer { resultImage.unlockFocus() }
@@ -64,6 +78,7 @@ extension NSImage {
     // Tint an NSImage with the given color by applying a basic fill on top of it.
     func tint(color: NSColor) -> NSImage? {
         // Create a new image with the same size as the base image
+        guard let size = ghosttyRenderableSize else { return nil }
         let newImage = NSImage(size: size)
 
         // Draw into the new image

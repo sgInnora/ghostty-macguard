@@ -36,6 +36,7 @@ class QuickTerminalScreenStateCache {
     /// Save the window frame for a screen.
     func save(frame: NSRect, for screen: NSScreen) {
         guard let key = screen.displayUUID else { return }
+        guard DisplayEntry.isUsable(frame: frame, for: screen) else { return }
         let entry = DisplayEntry(
             frame: frame,
             screenSize: screen.frame.size,
@@ -110,7 +111,19 @@ class QuickTerminalScreenStateCache {
         /// This allows entries to persist when screens grow, but invalidates them when screens shrink.
         func isValid(for screen: NSScreen) -> Bool {
             guard scale == screen.backingScaleFactor else { return false }
+            guard Self.isUsable(frame: frame, for: screen) else { return false }
             return screenSize.width <= screen.frame.size.width && screenSize.height <= screen.frame.size.height
+        }
+
+        static func isUsable(frame: NSRect, for screen: NSScreen) -> Bool {
+            frame.origin.x.isFinite &&
+                frame.origin.y.isFinite &&
+                frame.size.width.isFinite &&
+                frame.size.height.isFinite &&
+                frame.size.width > 0 &&
+                frame.size.height > 0 &&
+                frame.size.width <= screen.frame.size.width &&
+                frame.size.height <= screen.frame.size.height
         }
     }
 }

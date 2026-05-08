@@ -525,6 +525,16 @@ class BaseTerminalController: NSWindowController,
         let visibleFrame = screen.visibleFrame
         var newFrame = window.frame
 
+        guard newFrame.size.width.isFinite,
+              newFrame.size.height.isFinite else { return }
+
+        if !newFrame.origin.x.isFinite {
+            newFrame.origin.x = visibleFrame.origin.x
+        }
+        if !newFrame.origin.y.isFinite {
+            newFrame.origin.y = visibleFrame.origin.y
+        }
+
         // Clamp width/height
         if newFrame.size.width > visibleFrame.size.width {
             newFrame.size.width = visibleFrame.size.width
@@ -532,6 +542,8 @@ class BaseTerminalController: NSWindowController,
         if newFrame.size.height > visibleFrame.size.height {
             newFrame.size.height = visibleFrame.size.height
         }
+        newFrame.size.width = max(1, newFrame.size.width)
+        newFrame.size.height = max(1, newFrame.size.height)
 
         // Ensure the window is on-screen. We only do this if the previous frame
         // was also on screen. If a user explicitly wanted their window off screen
@@ -543,12 +555,26 @@ class BaseTerminalController: NSWindowController,
 
             newFrame.origin.x = visibleFrame.origin.x
         }
+        xMax: if newFrame.maxX > visibleFrame.maxX {
+            if let savedFrame, savedFrame.window.maxX > savedFrame.screen.maxX {
+                break xMax
+            }
+
+            newFrame.origin.x = visibleFrame.maxX - newFrame.width
+        }
         y: if newFrame.origin.y < visibleFrame.origin.y {
             if let savedFrame, savedFrame.window.origin.y < savedFrame.screen.origin.y {
                 break y
             }
 
             newFrame.origin.y = visibleFrame.origin.y
+        }
+        yMax: if newFrame.maxY > visibleFrame.maxY {
+            if let savedFrame, savedFrame.window.maxY > savedFrame.screen.maxY {
+                break yMax
+            }
+
+            newFrame.origin.y = visibleFrame.maxY - newFrame.height
         }
 
         // Apply the new window frame
@@ -868,7 +894,10 @@ class BaseTerminalController: NSWindowController,
         // Stage manager can sometimes present windows in such a way that the
         // cell size is temporarily zero due to the window being tiny. We can't
         // set content resize increments to this value, so avoid an assertion failure.
-        guard to.width > 0 && to.height > 0 else { return }
+        guard to.width.isFinite,
+              to.height.isFinite,
+              to.width > 0,
+              to.height > 0 else { return }
         self.window?.contentResizeIncrements = to
     }
 
@@ -1032,7 +1061,7 @@ class BaseTerminalController: NSWindowController,
             // We consider our mode changed if the types change (obvious) but
             // also if its nil (not obvious) because nil means that the style has
             // likely changed but we don't support it.
-            if newStyle == nil || type(of: newStyle!) != type(of: oldStyle) {
+            if newStyle.map({ type(of: $0) != type(of: oldStyle) }) ?? true {
                 // Our mode changed. Exit fullscreen (since we're toggling anyways)
                 // and then set the new style for future use
                 oldStyle.exit()
@@ -1095,14 +1124,30 @@ class BaseTerminalController: NSWindowController,
         }
 
         // Show our paste confirmation
-        self.clipboardConfirmation = ClipboardConfirmationController(
+        let clipboardConfirmation = ClipboardConfirmationController(
             surface: surface,
             contents: str,
             request: request,
             state: state,
             delegate: self
         )
-        window.beginSheet(self.clipboardConfirmation!.window!)
+        guard let confirmationWindow = clipboardConfirmation.window else {
+            Ghostty.logger.warning("failed to load clipboard confirmation window")
+
+            switch request {
+            case .paste, .osc_52_read:
+                if state != nil {
+                    Ghostty.App.completeClipboardRequest(surface, data: "", state: state, confirmed: false)
+                }
+            case .osc_52_write:
+                break
+            }
+
+            return
+        }
+
+        self.clipboardConfirmation = clipboardConfirmation
+        window.beginSheet(confirmationWindow)
     }
 
     func clipboardConfirmationComplete(_ action: ClipboardConfirmationView.Action, _ request: Ghostty.ClipboardRequest) {

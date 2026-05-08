@@ -27,9 +27,9 @@ extension OSColor {
     var hexString: String? {
 #if canImport(AppKit)
         guard let rgb = usingColorSpace(.deviceRGB) else { return nil }
-        let red = Int(rgb.redComponent * 255)
-        let green = Int(rgb.greenComponent * 255)
-        let blue = Int(rgb.blueComponent * 255)
+        guard let red = Self.hexByteComponent(rgb.redComponent),
+              let green = Self.hexByteComponent(rgb.greenComponent),
+              let blue = Self.hexByteComponent(rgb.blueComponent) else { return nil }
         return String(format: "#%02X%02X%02X", red, green, blue)
 #elseif canImport(UIKit)
         var red: CGFloat = 0
@@ -41,9 +41,9 @@ extension OSColor {
         }
 
         // Convert to 0–255 range
-        let r = Int(red * 255)
-        let g = Int(green * 255)
-        let b = Int(blue * 255)
+        guard let r = Self.hexByteComponent(red),
+              let g = Self.hexByteComponent(green),
+              let b = Self.hexByteComponent(blue) else { return nil }
 
         // Format to hexadecimal
         return String(format: "#%02X%02X%02X", r, g, b)
@@ -63,7 +63,7 @@ extension OSColor {
 
         let scanner = Scanner(string: cleanedHex)
         var hexNumber: UInt64 = 0
-        guard scanner.scanHexInt64(&hexNumber) else { return nil }
+        guard scanner.scanHexInt64(&hexNumber), scanner.isAtEnd else { return nil }
 
         let red, green, blue, alpha: CGFloat
         if cleanedHex.count == 8 {
@@ -83,13 +83,25 @@ extension OSColor {
 
     func darken(by amount: CGFloat) -> OSColor {
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        self.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        guard amount.isFinite else { return self }
+#if canImport(AppKit)
+        guard let hsbColor = self.usingColorSpace(.sRGB) else { return self }
+        hsbColor.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+#elseif canImport(UIKit)
+        guard self.getHue(&h, saturation: &s, brightness: &b, alpha: &a) else { return self }
+#endif
+        guard h.isFinite, s.isFinite, b.isFinite, a.isFinite else { return self }
         return OSColor(
             hue: h,
             saturation: s,
-            brightness: min(b * (1 - amount), 1),
+            brightness: min(max(b * (1 - amount), 0), 1),
             alpha: a
         )
+    }
+
+    private static func hexByteComponent(_ component: CGFloat) -> Int? {
+        guard component.isFinite else { return nil }
+        return Int(min(max(component, 0), 1) * 255)
     }
 }
 

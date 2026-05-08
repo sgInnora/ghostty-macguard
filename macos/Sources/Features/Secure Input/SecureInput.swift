@@ -16,7 +16,7 @@ class SecureInput: ObservableObject {
     static let shared = SecureInput()
 
     private static let logger = Logger(
-        subsystem: Bundle.main.bundleIdentifier!,
+        subsystem: Ghostty.loggingSubsystem,
         category: String(describing: SecureInput.self)
     )
 

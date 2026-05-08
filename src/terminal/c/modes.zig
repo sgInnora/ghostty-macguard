@@ -1,7 +1,8 @@
 const std = @import("std");
 const lib = @import("../lib.zig");
 const modes = @import("../modes.zig");
-const Result = @import("result.zig").Result;
+const c_result = @import("result.zig");
+const Result = c_result.Result;
 
 /// C: GhosttyModeReportState
 pub const ReportState = enum(c_int) {
@@ -33,7 +34,7 @@ pub fn report_encode(
         error.WriteFailed => {
             var discarding: std.Io.Writer.Discarding = .init(&.{});
             report.encode(&discarding.writer) catch unreachable;
-            out_written.* = @intCast(discarding.count);
+            out_written.* = c_result.discardingCountToUsize(discarding.count);
             return .out_of_space;
         },
     };

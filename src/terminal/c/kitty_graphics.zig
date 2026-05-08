@@ -627,7 +627,7 @@ fn computeViewportPos(
     const grid_size = p.gridSize(image.*, t);
     const rows_i32: i32 = @intCast(grid_size.rows);
     const term_rows: i32 = @intCast(t.rows);
-    const visible = vp_row + rows_i32 > 0 and vp_row < term_rows;
+    const visible = vp_row > -rows_i32 and vp_row < term_rows;
 
     return .{ .col = vp_col, .row = vp_row, .visible = visible };
 }

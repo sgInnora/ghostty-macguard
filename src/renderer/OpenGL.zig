@@ -281,9 +281,14 @@ pub fn surfaceSize(self: *const OpenGL) !struct { width: u32, height: u32 } {
     var viewport: [4]gl.c.GLint = undefined;
     gl.glad.context.GetIntegerv.?(gl.c.GL_VIEWPORT, &viewport);
     return .{
-        .width = @intCast(viewport[2]),
-        .height = @intCast(viewport[3]),
+        .width = viewportDimension(viewport[2]),
+        .height = viewportDimension(viewport[3]),
     };
+}
+
+fn viewportDimension(value: gl.c.GLint) u32 {
+    if (value <= 0) return 1;
+    return @intCast(value);
 }
 
 /// Initialize a new render target which can be presented by this API.

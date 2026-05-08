@@ -6,7 +6,8 @@ const key_encode = @import("../../input/key_encode.zig");
 const key_event = @import("key_event.zig");
 const KittyFlags = @import("../../terminal/kitty/key.zig").Flags;
 const OptionAsAlt = @import("../../input/config.zig").OptionAsAlt;
-const Result = @import("result.zig").Result;
+const c_result = @import("result.zig");
+const Result = c_result.Result;
 const KeyEvent = @import("key_event.zig").Event;
 const Terminal = @import("terminal.zig").Terminal;
 const ZigTerminal = @import("../Terminal.zig");
@@ -157,9 +158,7 @@ pub fn encode(
                 encoder_.?.opts,
             ) catch unreachable;
 
-            // Discarding always uses a u64. If we're on 32-bit systems
-            // we cast down. We should make this safer in the future.
-            out_written.* = @intCast(discarding.count);
+            out_written.* = c_result.discardingCountToUsize(discarding.count);
             return .out_of_space;
         },
     };

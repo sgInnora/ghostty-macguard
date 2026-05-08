@@ -362,6 +362,20 @@ pub fn set(
     };
 }
 
+fn u64ToUsizeSaturating(value: u64) usize {
+    return std.math.cast(usize, value) orelse std.math.maxInt(usize);
+}
+
+test "u64ToUsizeSaturating" {
+    try std.testing.expectEqual(@as(usize, 42), u64ToUsizeSaturating(42));
+    if (comptime @sizeOf(usize) < @sizeOf(u64)) {
+        try std.testing.expectEqual(
+            std.math.maxInt(usize),
+            u64ToUsizeSaturating(std.math.maxInt(u64)),
+        );
+    }
+}
+
 fn setTyped(
     wrapper: *TerminalWrapper,
     comptime option: Option,
@@ -405,7 +419,7 @@ fn setTyped(
         },
         .kitty_image_storage_limit => {
             if (comptime !build_options.kitty_graphics) return .success;
-            const limit: usize = if (value) |v| @intCast(v.*) else 0;
+            const limit: usize = if (value) |v| u64ToUsizeSaturating(v.*) else 0;
             var it = wrapper.terminal.screens.all.iterator();
             while (it.next()) |entry| {
                 const screen = entry.value.*;
@@ -681,7 +695,7 @@ fn getTyped(
             out.* = .{ .ptr = pwd.ptr, .len = pwd.len };
         },
         .total_rows => out.* = t.screens.active.pages.total_rows,
-        .scrollback_rows => out.* = t.screens.active.pages.total_rows - t.rows,
+        .scrollback_rows => out.* = t.screens.active.pages.total_rows -| t.rows,
         .width_px => out.* = t.width_px,
         .height_px => out.* = t.height_px,
         .color_foreground => out.* = (t.colors.foreground.get() orelse return .no_value).cval(),

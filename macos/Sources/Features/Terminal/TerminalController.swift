@@ -153,15 +153,13 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     private func scheduleInitialPresentation(_ block: @escaping () -> Void) {
         cancelPendingInitialPresentation()
 
-        var scheduledWorkItem: DispatchWorkItem?
-        scheduledWorkItem = DispatchWorkItem { [weak self] in
+        let workItem = DispatchWorkItem { [weak self] in
             guard let self else { return }
             defer { self.pendingInitialPresentation = nil }
             guard pendingInitialPresentation?.isCancelled == false else { return }
             block()
         }
 
-        let workItem = scheduledWorkItem!
         pendingInitialPresentation = workItem
         DispatchQueue.main.async(execute: workItem)
     }
@@ -1437,7 +1435,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // Determine the final index we want to insert our tab
         let finalIndex: Int
         if action.amount < 0 {
-            finalIndex = selectedIndex - min(selectedIndex, -action.amount)
+            let distance = action.amount == Int.min ? Int.max : -action.amount
+            finalIndex = selectedIndex - min(selectedIndex, distance)
         } else {
             let remaining: Int = tabbedWindows.count - 1 - selectedIndex
             finalIndex = selectedIndex + min(remaining, action.amount)
@@ -1669,15 +1668,30 @@ extension TerminalController {
         func apply(to window: NSWindow) {
             switch self {
             case .frame(let rect):
+                guard Self.isValidFrame(rect) else { return }
                 window.setFrame(rect, display: true)
             case .contentIntrinsicSize:
                 guard let size = window.contentView?.intrinsicContentSize else {
                     return
                 }
 
+                guard Self.isValidSize(size) else { return }
                 window.setContentSize(size)
                 window.constrainToScreen()
             }
+        }
+
+        private static func isValidFrame(_ rect: NSRect) -> Bool {
+            rect.origin.x.isFinite &&
+            rect.origin.y.isFinite &&
+            isValidSize(rect.size)
+        }
+
+        private static func isValidSize(_ size: NSSize) -> Bool {
+            size.width.isFinite &&
+            size.height.isFinite &&
+            size.width > 0 &&
+            size.height > 0
         }
     }
 

@@ -662,6 +662,28 @@ pub const ImageStorage = struct {
             }
         }
 
+        fn cellPixelSize(total_px: u32, cells: u32) u32 {
+            if (cells == 0) return 0;
+            return total_px / cells;
+        }
+
+        fn mulPixels(a: u32, b: u32) u32 {
+            return std.math.mul(u32, a, b) catch std.math.maxInt(u32);
+        }
+
+        fn addPixels(a: u32, b: u32) u32 {
+            return a +| b;
+        }
+
+        fn pixelFromFloat(value: f64) u32 {
+            const rounded = @round(value);
+            if (!std.math.isFinite(rounded) or rounded <= 0) return 0;
+
+            const max: f64 = @floatFromInt(std.math.maxInt(u32));
+            if (rounded >= max) return std.math.maxInt(u32);
+            return @intFromFloat(rounded);
+        }
+
         /// Returns the size of this placement's image in pixels,
         /// taking into account the source rectangle, specified
         /// rows/columns, and aspect ratio.
@@ -690,8 +712,8 @@ pub const ImageStorage = struct {
             //
             // We assume that the width is divided evenly by the column
             // count and the height by the row count, because it should be.
-            const cell_width: u32 = t.width_px / t.cols;
-            const cell_height: u32 = t.height_px / t.rows;
+            const cell_width = cellPixelSize(t.width_px, t.cols);
+            const cell_height = cellPixelSize(t.height_px, t.rows);
 
             const width_f64: f64 = @floatFromInt(width);
             const height_f64: f64 = @floatFromInt(height);
@@ -700,8 +722,8 @@ pub const ImageStorage = struct {
             // the width and height from them directly, we don't need
             // to adjust for aspect ratio.
             if (self.columns > 0 and self.rows > 0) {
-                const calc_width = cell_width * self.columns;
-                const calc_height = cell_height * self.rows;
+                const calc_width = mulPixels(cell_width, self.columns);
+                const calc_height = mulPixels(cell_height, self.rows);
 
                 return .{
                     .width = calc_width,
@@ -716,10 +738,10 @@ pub const ImageStorage = struct {
             // the height of the image based on the aspect ratio.
             if (self.columns > 0) {
                 const aspect = height_f64 / width_f64;
-                const calc_width: u32 = cell_width * self.columns;
-                const calc_height: u32 = @intFromFloat(@round(
+                const calc_width = mulPixels(cell_width, self.columns);
+                const calc_height = pixelFromFloat(
                     @as(f64, @floatFromInt(calc_width)) * aspect,
-                ));
+                );
 
                 return .{
                     .width = calc_width,
@@ -731,10 +753,10 @@ pub const ImageStorage = struct {
             // determine the width based on the aspect ratio.
             {
                 const aspect = width_f64 / height_f64;
-                const calc_height: u32 = cell_height * self.rows;
-                const calc_width: u32 = @intFromFloat(@round(
+                const calc_height = mulPixels(cell_height, self.rows);
+                const calc_width = pixelFromFloat(
                     @as(f64, @floatFromInt(calc_height)) * aspect,
-                ));
+                );
 
                 return .{
                     .width = calc_width,
@@ -764,13 +786,13 @@ pub const ImageStorage = struct {
             return .{
                 .cols = std.math.divCeil(
                     u32,
-                    calc_size.width + self.x_offset,
-                    t.width_px / t.cols,
+                    addPixels(calc_size.width, self.x_offset),
+                    cellPixelSize(t.width_px, t.cols),
                 ) catch 0,
                 .rows = std.math.divCeil(
                     u32,
-                    calc_size.height + self.y_offset,
-                    t.height_px / t.rows,
+                    addPixels(calc_size.height, self.y_offset),
+                    cellPixelSize(t.height_px, t.rows),
                 ) catch 0,
             };
             // NOTE: Above `divCeil`s can only fail if the cell size is 0,
@@ -1361,4 +1383,29 @@ test "storage: aspect ratio calculation when only columns or rows specified" {
         try testing.expectEqual(@as(u32, 178), calc_size.width);
         try testing.expectEqual(@as(u32, 100), calc_size.height);
     }
+}
+
+test "storage: placement pixel math saturates invalid bounds" {
+    const testing = std.testing;
+    const Placement = ImageStorage.Placement;
+
+    try testing.expectEqual(@as(u32, 0), Placement.cellPixelSize(100, 0));
+    try testing.expectEqual(@as(u32, 10), Placement.cellPixelSize(100, 10));
+
+    try testing.expectEqual(
+        std.math.maxInt(u32),
+        Placement.mulPixels(std.math.maxInt(u32), 2),
+    );
+    try testing.expectEqual(
+        std.math.maxInt(u32),
+        Placement.addPixels(std.math.maxInt(u32), 1),
+    );
+
+    try testing.expectEqual(@as(u32, 4), Placement.pixelFromFloat(3.5));
+    try testing.expectEqual(@as(u32, 0), Placement.pixelFromFloat(-1));
+    try testing.expectEqual(@as(u32, 0), Placement.pixelFromFloat(std.math.nan(f64)));
+    try testing.expectEqual(
+        std.math.maxInt(u32),
+        Placement.pixelFromFloat(@as(f64, @floatFromInt(std.math.maxInt(u32))) + 1),
+    );
 }

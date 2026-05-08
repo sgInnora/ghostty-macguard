@@ -275,6 +275,11 @@ extension Ghostty {
         // Fixed value set based on personal taste.
         private let padding: CGFloat = 5
 
+        private var durationNanoseconds: UInt64 {
+            let (nanoseconds, overflow) = UInt64(duration).multipliedReportingOverflow(by: 1_000_000)
+            return overflow ? UInt64.max : nanoseconds
+        }
+
         // This computed boolean is set to true when the overlay should be hidden.
         private var hidden: Bool {
             // If we aren't ready yet then we wait...
@@ -353,7 +358,7 @@ extension Ghostty {
                 // We only sleep if we're ready. If we're not ready then we want to set
                 // our last size right away to avoid a flash.
                 if ready {
-                    try? await Task.sleep(nanoseconds: UInt64(duration) * 1_000_000)
+                    try? await Task.sleep(nanoseconds: durationNanoseconds)
                 }
 
                 lastSize = geoSize
@@ -634,18 +639,18 @@ extension Ghostty {
         init(from config: ghostty_surface_config_s) {
             self.fontSize = config.font_size
             if let workingDirectory = config.working_directory {
-                self.workingDirectory = String.init(cString: workingDirectory, encoding: .utf8)
+                self.workingDirectory = Ghostty.cString(workingDirectory)
             }
             if let command = config.command {
-                self.command = String.init(cString: command, encoding: .utf8)
+                self.command = Ghostty.cString(command)
             }
 
             // Convert the C env vars to Swift dictionary
             if config.env_var_count > 0, let envVars = config.env_vars {
                 for i in 0..<config.env_var_count {
                     let envVar = envVars[i]
-                    if let key = String(cString: envVar.key, encoding: .utf8),
-                       let value = String(cString: envVar.value, encoding: .utf8) {
+                    if let key = Ghostty.cString(envVar.key),
+                       let value = Ghostty.cString(envVar.value) {
                         self.environmentVariables[key] = value
                     }
                 }
@@ -663,7 +668,11 @@ extension Ghostty {
             config.platform = ghostty_platform_u(macos: ghostty_platform_macos_s(
                 nsview: Unmanaged.passUnretained(view).toOpaque()
             ))
-            config.scale_factor = NSScreen.main!.backingScaleFactor
+            config.scale_factor = Double(
+                view.window?.screen?.backingScaleFactor ??
+                    NSScreen.main?.backingScaleFactor ??
+                    1
+            )
 #elseif os(iOS)
             config.platform_tag = GHOSTTY_PLATFORM_IOS
             config.platform = ghostty_platform_u(ios: ghostty_platform_ios_s(
@@ -679,7 +688,11 @@ extension Ghostty {
 #endif
 
             // Zero is our default value that means to inherit the font size.
-            config.font_size = fontSize ?? 0
+            if let fontSize, fontSize.isFinite, fontSize > 0 {
+                config.font_size = min(max(fontSize, 1), 255)
+            } else {
+                config.font_size = 0
+            }
 
             // Set wait after command
             config.wait_after_command = waitAfterCommand

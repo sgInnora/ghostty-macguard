@@ -85,7 +85,7 @@ const Base64Decoder = struct {
         var acc: u12 = 0;
         var acc_len: u4 = 0;
         var leftover_idx: ?usize = null;
-        while (fast_src_idx + 16 < source.len and dest_idx + 15 < dest.len) : ({
+        while (source.len - fast_src_idx > 16 and dest.len - dest_idx > 15) : ({
             fast_src_idx += 16;
             dest_idx += 12;
         }) {
@@ -100,7 +100,7 @@ const Base64Decoder = struct {
             }
             std.mem.writeInt(u128, dest[dest_idx..][0..16], bits, .little);
         }
-        while (fast_src_idx + 4 < source.len and dest_idx + 3 < dest.len) : ({
+        while (source.len - fast_src_idx > 4 and dest.len - dest_idx > 3) : ({
             fast_src_idx += 4;
             dest_idx += 3;
         }) {

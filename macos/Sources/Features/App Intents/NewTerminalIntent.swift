@@ -129,10 +129,13 @@ struct NewTerminalIntent: AppIntent {
                   let controller = parent.window?.windowController as? BaseTerminalController else {
                 throw GhosttyIntentError.surfaceNotFound
             }
+            guard let direction = location.splitDirection else {
+                throw GhosttyIntentError.surfaceNotFound
+            }
 
             if let view = controller.newSplit(
                 at: parent,
-                direction: location.splitDirection!,
+                direction: direction,
                 baseConfig: config
             ) {
                 return .result(value: TerminalEntity(view))

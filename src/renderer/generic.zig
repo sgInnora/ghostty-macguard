@@ -93,6 +93,42 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
         const shaderpkg = GraphicsAPI.shaders;
         const Shaders = shaderpkg.Shaders;
 
+        fn pixelFloat(value: u32) f32 {
+            return @floatFromInt(value);
+        }
+
+        fn paddedPixelFloat(value: u32, padding: u32) f32 {
+            const result = @as(f64, @floatFromInt(value)) +
+                @as(f64, @floatFromInt(padding));
+            return @floatCast(result);
+        }
+
+        fn gridPixelFloat(index: u32, cell_size: u32, padding: u32) f32 {
+            const result = @as(f64, @floatFromInt(index)) *
+                @as(f64, @floatFromInt(cell_size)) +
+                @as(f64, @floatFromInt(padding));
+            return @floatCast(result);
+        }
+
+        fn unitInterval(value: f64, default: f64) f64 {
+            if (!std.math.isFinite(value)) return default;
+            return std.math.clamp(value, 0.0, 1.0);
+        }
+
+        const AlphaMode = enum { floor, round, ceil };
+
+        fn alphaFromUnit(value: f64, default: u8, comptime mode: AlphaMode) u8 {
+            if (!std.math.isFinite(value)) return default;
+
+            const scaled = std.math.clamp(value, 0.0, 1.0) * 255.0;
+            const rounded = switch (mode) {
+                .floor => @floor(scaled),
+                .round => @round(scaled),
+                .ceil => @ceil(scaled),
+            };
+            return @intFromFloat(std.math.clamp(rounded, 0.0, 255.0));
+        }
+
         /// Allocator that can be used
         alloc: std.mem.Allocator,
 
@@ -605,7 +641,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 );
 
                 return .{
-                    .background_opacity = @max(0, @min(1, config.@"background-opacity")),
+                    .background_opacity = unitInterval(config.@"background-opacity", 1.0),
                     .background_opacity_cells = config.@"background-opacity-cells",
                     .font_thicken = config.@"font-thicken",
                     .font_thicken_strength = config.@"font-thicken-strength",
@@ -615,12 +651,12 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
 
                     .cursor_color = config.@"cursor-color",
                     .cursor_text = config.@"cursor-text",
-                    .cursor_opacity = @max(0, @min(1, config.@"cursor-opacity")),
+                    .cursor_opacity = unitInterval(config.@"cursor-opacity", 1.0),
 
                     .background = config.background.toTerminalRGB(),
                     .foreground = config.foreground.toTerminalRGB(),
                     .bold_color = if (config.@"bold-color") |b| b.toTerminal() else null,
-                    .faint_opacity = @intFromFloat(@ceil(config.@"faint-opacity" * 255)),
+                    .faint_opacity = alphaFromUnit(config.@"faint-opacity", 128, .ceil),
 
                     .min_contrast = @floatCast(config.@"minimum-contrast"),
                     .padding_color = config.@"window-padding-color",
@@ -732,7 +768,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                         // Note that if we're on macOS with glass effects
                         // we'll disable background opacity but we handle
                         // that in updateFrame.
-                        @intFromFloat(@round(options.config.background_opacity * 255.0)),
+                        alphaFromUnit(options.config.background_opacity, 255, .round),
                     },
                     .bools = .{
                         .cursor_wide = false,
@@ -1390,7 +1426,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                     self.terminal_state.colors.background.r,
                     self.terminal_state.colors.background.g,
                     self.terminal_state.colors.background.b,
-                    @intFromFloat(@round(self.config.background_opacity * 255.0)),
+                    alphaFromUnit(self.config.background_opacity, 255, .round),
                 };
 
                 // If we're on macOS and have glass styles, we remove
@@ -1953,10 +1989,10 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
 
             // Setup our uniforms
             self.uniforms.projection_matrix = math.ortho2d(
-                -1 * @as(f32, @floatFromInt(self.size.padding.left)),
-                @floatFromInt(terminal_size.width + self.size.padding.right),
-                @floatFromInt(terminal_size.height + self.size.padding.bottom),
-                -1 * @as(f32, @floatFromInt(self.size.padding.top)),
+                -1 * pixelFloat(self.size.padding.left),
+                paddedPixelFloat(terminal_size.width, self.size.padding.right),
+                paddedPixelFloat(terminal_size.height, self.size.padding.bottom),
+                -1 * pixelFloat(self.size.padding.top),
             );
             self.uniforms.grid_padding = .{
                 @floatFromInt(blank.top),
@@ -2142,14 +2178,10 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 const cursor_height: f32 = @floatFromInt(cursor.glyph_size[1]);
 
                 // Left edge of the cell the cursor is in.
-                var pixel_x: f32 = @floatFromInt(
-                    cursor.grid_pos[0] * cell.width + padding.left,
-                );
+                var pixel_x = gridPixelFloat(cursor.grid_pos[0], cell.width, padding.left);
                 // Top edge, relative to the top of the
                 // screen, of the cell the cursor is in.
-                var pixel_y: f32 = @floatFromInt(
-                    cursor.grid_pos[1] * cell.height + padding.top,
-                );
+                var pixel_y = gridPixelFloat(cursor.grid_pos[1], cell.height, padding.top);
 
                 // If +Y is up in our shaders, we need to flip the coordinate
                 // so that it's instead the top edge of the cell relative to
@@ -2896,9 +2928,11 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
 
                         // If the user requested to have opacity on all cells, apply it.
                         if (self.config.background_opacity_cells and bg_style != null) {
-                            var opacity: f64 = @floatFromInt(default);
-                            opacity *= self.config.background_opacity;
-                            break :bg_alpha @intFromFloat(opacity);
+                            break :bg_alpha alphaFromUnit(
+                                self.config.background_opacity,
+                                default,
+                                .floor,
+                            );
                         }
 
                         // Cells that have an explicit bg color should be fully opaque.
@@ -3244,8 +3278,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
             };
 
             const alpha: u8 = if (!self.focused) 255 else alpha: {
-                const alpha = 255 * self.config.cursor_opacity;
-                break :alpha @intFromFloat(@ceil(alpha));
+                break :alpha alphaFromUnit(self.config.cursor_opacity, 255, .ceil);
             };
 
             const render = switch (cursor_style) {

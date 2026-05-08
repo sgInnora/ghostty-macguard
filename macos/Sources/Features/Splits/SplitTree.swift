@@ -299,21 +299,31 @@ extension SplitTree {
 
         // Calculate the new ratio based on pixel change
         let pixelOffset = Double(pixels)
+        let splitDimension = switch split.direction {
+        case .horizontal: splitSlot.bounds.width
+        case .vertical: splitSlot.bounds.height
+        }
+        guard split.ratio.isFinite,
+              splitDimension.isFinite,
+              splitDimension > 0 else {
+            throw SplitError.viewNotFound
+        }
+        let ratioDelta = pixelOffset / Double(splitDimension)
         let newRatio: Double
 
         switch (split.direction, direction) {
         case (.horizontal, .left):
             // Moving left boundary: decrease left side
-            newRatio = Swift.max(0.1, Swift.min(0.9, split.ratio - (pixelOffset / splitSlot.bounds.width)))
+            newRatio = Swift.max(0.1, Swift.min(0.9, split.ratio - ratioDelta))
         case (.horizontal, .right):
             // Moving right boundary: increase left side
-            newRatio = Swift.max(0.1, Swift.min(0.9, split.ratio + (pixelOffset / splitSlot.bounds.width)))
+            newRatio = Swift.max(0.1, Swift.min(0.9, split.ratio + ratioDelta))
         case (.vertical, .up):
             // Moving top boundary: decrease top side
-            newRatio = Swift.max(0.1, Swift.min(0.9, split.ratio - (pixelOffset / splitSlot.bounds.height)))
+            newRatio = Swift.max(0.1, Swift.min(0.9, split.ratio - ratioDelta))
         case (.vertical, .down):
             // Moving bottom boundary: increase top side
-            newRatio = Swift.max(0.1, Swift.min(0.9, split.ratio + (pixelOffset / splitSlot.bounds.height)))
+            newRatio = Swift.max(0.1, Swift.min(0.9, split.ratio + ratioDelta))
         default:
             // Direction doesn't match split type - shouldn't happen due to earlier logic
             throw SplitError.viewNotFound
@@ -623,12 +633,16 @@ extension SplitTree.Node {
                 return newLeft
             }
 
+            guard let newLeft, let newRight else {
+                return newLeft ?? newRight
+            }
+
             // Both children still exist after removal
             return .split(.init(
                 direction: split.direction,
                 ratio: split.ratio,
-                left: newLeft!,
-                right: newRight!
+                left: newLeft,
+                right: newRight
             ))
         }
     }
@@ -643,6 +657,10 @@ extension SplitTree.Node {
             return self
 
         case .split(let split):
+            guard ratio.isFinite, ratio > 0, ratio < 1 else {
+                return self
+            }
+
             // Create a new split with the updated ratio
             return .split(.init(
                 direction: split.direction,

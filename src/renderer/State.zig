@@ -75,6 +75,10 @@ pub const Preedit = struct {
         return result;
     }
 
+    fn cellWidth(cp: Codepoint) usize {
+        return if (cp.wide) 2 else 1;
+    }
+
     /// Range returns the start and end x position of the preedit text
     /// along with any codepoint offset necessary to fit the preedit
     /// into the available space.
@@ -90,17 +94,22 @@ pub const Preedit = struct {
         // If our width is greater than the number of cells we have
         // then we need to adjust our codepoint start to a point where
         // our width would be less than the number of cells we have.
+        const start_usize: usize = start;
+        const max_usize: usize = max;
         const w, const cp_offset = width: {
             // max is inclusive, so we need to add 1 to it.
-            const max_width = max - start + 1;
+            const max_width = if (max_usize >= start_usize)
+                max_usize - start_usize + 1
+            else
+                0;
 
             // Rebuild our width in reverse order. This is because we want
             // to offset by the end cells, not the start cells (if we have to).
-            var w: terminalpkg.size.CellCountInt = 0;
+            var w: usize = 0;
             for (0..self.codepoints.len) |i| {
                 const reverse_i = self.codepoints.len - i - 1;
                 const cp = self.codepoints[reverse_i];
-                w += if (cp.wide) 2 else 1;
+                w += cellWidth(cp);
                 if (w > max_width) {
                     break :width .{ w, reverse_i };
                 }
@@ -112,11 +121,17 @@ pub const Preedit = struct {
 
         // If our preedit goes off the end of the screen, we adjust it so
         // that it shifts left.
-        const end = if (w > 0) start + (w - 1) else start;
-        const start_offset = if (end > max) end - max else 0;
+        const end = if (w > 0) start_usize + (w - 1) else start_usize;
+        const start_offset = if (end > max_usize) end - max_usize else 0;
         return .{
-            .start = start -| start_offset,
-            .end = end -| start_offset,
+            .start = @as(
+                terminalpkg.size.CellCountInt,
+                @intCast(start_usize -| start_offset),
+            ),
+            .end = @as(
+                terminalpkg.size.CellCountInt,
+                @intCast(end -| start_offset),
+            ),
             .cp_offset = cp_offset,
         };
     }
@@ -158,4 +173,29 @@ test "preedit range shifts left at right edge" {
     try testing.expectEqual(@as(terminalpkg.size.CellCountInt, 8), range.start);
     try testing.expectEqual(@as(terminalpkg.size.CellCountInt, 9), range.end);
     try testing.expectEqual(@as(usize, 0), range.cp_offset);
+}
+
+test "preedit range handles max cell boundary" {
+    const testing = std.testing;
+    const max_cell = std.math.maxInt(terminalpkg.size.CellCountInt);
+
+    {
+        const p: Preedit = .{
+            .codepoints = &.{.{ .codepoint = test_hangul_ga, .wide = true }},
+        };
+        const range = p.range(max_cell, max_cell);
+        try testing.expectEqual(max_cell - 1, range.start);
+        try testing.expectEqual(max_cell, range.end);
+        try testing.expectEqual(@as(usize, 0), range.cp_offset);
+    }
+
+    {
+        const p: Preedit = .{
+            .codepoints = &.{.{ .codepoint = 'a' }},
+        };
+        const range = p.range(0, max_cell);
+        try testing.expectEqual(@as(terminalpkg.size.CellCountInt, 0), range.start);
+        try testing.expectEqual(@as(terminalpkg.size.CellCountInt, 0), range.end);
+        try testing.expectEqual(@as(usize, 0), range.cp_offset);
+    }
 }

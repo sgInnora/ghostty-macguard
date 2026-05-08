@@ -31,6 +31,35 @@ pub const CursorStyle = @import("cursor.zig").Style;
 
 const log = std.log.scoped(.screen);
 
+inline fn cellIndexBefore(value: size.CellCountInt) usize {
+    return @as(usize, value) -| 1;
+}
+
+inline fn cellCountFromUsize(value: usize) size.CellCountInt {
+    return std.math.cast(size.CellCountInt, value) orelse
+        std.math.maxInt(size.CellCountInt);
+}
+
+inline fn hasCellsRight(
+    cols: size.CellCountInt,
+    x: size.CellCountInt,
+    n: size.CellCountInt,
+) bool {
+    const cols_usize = @as(usize, cols);
+    const x_usize = @as(usize, x);
+    return x_usize < cols_usize and @as(usize, n) < cols_usize - x_usize;
+}
+
+inline fn hasRowsBelow(
+    rows: size.CellCountInt,
+    y: size.CellCountInt,
+    n: size.CellCountInt,
+) bool {
+    const rows_usize = @as(usize, rows);
+    const y_usize = @as(usize, y);
+    return y_usize < rows_usize and @as(usize, n) < rows_usize - y_usize;
+}
+
 /// The general purpose allocator to use for all memory allocations.
 /// Unfortunately some screen operations do require allocation.
 alloc: Allocator,
@@ -464,8 +493,8 @@ pub fn clone(
             const page_rac = p.rowAndCell();
             const pt = pages.pointFromPin(.active, p.*) orelse break :remap;
             break :cursor .{
-                .x = @intCast(pt.active.x),
-                .y = @intCast(pt.active.y),
+                .x = cellCountFromUsize(pt.active.x),
+                .y = cellCountFromUsize(pt.active.y),
                 .page_pin = p,
                 .page_row = page_rac.row,
                 .page_cell = page_rac.cell,
@@ -635,7 +664,7 @@ pub fn increaseCapacity(
 }
 
 pub inline fn cursorCellRight(self: *Screen, n: size.CellCountInt) *pagepkg.Cell {
-    assert(self.cursor.x + n < self.pages.cols);
+    assert(hasCellsRight(self.pages.cols, self.cursor.x, n));
     const cell: [*]pagepkg.Cell = @ptrCast(self.cursor.page_cell);
     return @ptrCast(cell + n);
 }
@@ -658,7 +687,7 @@ pub fn cursorCellEndOfPrev(self: *Screen) *pagepkg.Cell {
 /// Move the cursor right. This is a specialized function that is very fast
 /// if the caller can guarantee we have space to move right (no wrapping).
 pub fn cursorRight(self: *Screen, n: size.CellCountInt) void {
-    assert(self.cursor.x + n < self.pages.cols);
+    assert(hasCellsRight(self.pages.cols, self.cursor.x, n));
     defer self.assertIntegrity();
 
     const cell: [*]pagepkg.Cell = @ptrCast(self.cursor.page_cell);
@@ -705,7 +734,7 @@ pub fn cursorRowUp(self: *Screen, n: size.CellCountInt) *pagepkg.Row {
 ///
 /// Precondition: The cursor is not at the bottom of the screen.
 pub fn cursorDown(self: *Screen, n: size.CellCountInt) void {
-    assert(self.cursor.y + n < self.pages.rows);
+    assert(hasRowsBelow(self.pages.rows, self.cursor.y, n));
     defer self.assertIntegrity();
 
     self.cursor.y += n; // Must be set before cursorChangePin
@@ -769,8 +798,8 @@ pub fn cursorReload(self: *Screen) void {
         break :reset self.pages.pointFromPin(.active, pin).?;
     };
 
-    self.cursor.x = @intCast(pt.active.x);
-    self.cursor.y = @intCast(pt.active.y);
+    self.cursor.x = cellCountFromUsize(pt.active.x);
+    self.cursor.y = cellCountFromUsize(pt.active.y);
     const page_rac = self.cursor.page_pin.rowAndCell();
     self.cursor.page_row = page_rac.row;
     self.cursor.page_cell = page_rac.cell;
@@ -1057,7 +1086,7 @@ fn cursorScrollAboveRotate(self: *Screen) !void {
 /// Move the cursor down if we're not at the bottom of the screen. Otherwise
 /// scroll. Currently only used for testing.
 inline fn cursorDownOrScroll(self: *Screen) !void {
-    if (self.cursor.y + 1 < self.pages.rows) {
+    if (hasRowsBelow(self.pages.rows, self.cursor.y, 1)) {
         self.cursorDown(1);
     } else {
         try self.cursorDownScroll();
@@ -1244,12 +1273,13 @@ pub fn cursorResetWrap(self: *Screen) void {
 
     // If the last cell in the row is a spacer head we need to clear it.
     const cells = self.cursor.page_pin.cells(.all);
-    const cell = cells[self.cursor.page_pin.node.data.size.cols - 1];
+    const last_col = cellIndexBefore(self.cursor.page_pin.node.data.size.cols);
+    const cell = cells[last_col];
     if (cell.wide == .spacer_head) {
         self.clearCells(
             &self.cursor.page_pin.node.data,
             page_row,
-            cells[self.cursor.page_pin.node.data.size.cols - 1 ..][0..1],
+            cells[last_col..][0..1],
         );
     }
 }
@@ -1543,11 +1573,12 @@ pub fn splitCellBoundary(
         const cells = self.cursor.page_pin.cells(.all);
 
         // Spacer head at end of wrapped row.
-        if (cells[cols - 1].wide == .spacer_head) {
+        const last_col = cellIndexBefore(cols);
+        if (cells[last_col].wide == .spacer_head) {
             self.clearCells(
                 page,
                 self.cursor.page_row,
-                cells[cols - 1 ..][0..1],
+                cells[last_col..][0..1],
             );
         }
 
@@ -1573,12 +1604,13 @@ pub fn splitCellBoundary(
             if (self.cursor.page_pin.up(1)) |p_row| {
                 const p_rac = p_row.rowAndCell();
                 const p_cells = p_row.cells(.all);
-                const p_cell = p_cells[p_row.node.data.size.cols - 1];
+                const p_last_col = cellIndexBefore(p_row.node.data.size.cols);
+                const p_cell = p_cells[p_last_col];
                 if (p_cell.wide == .spacer_head) {
                     self.clearCells(
                         &p_row.node.data,
                         p_rac.row,
-                        p_cells[p_row.node.data.size.cols - 1 ..][0..1],
+                        p_cells[p_last_col..][0..1],
                     );
                 }
             }
@@ -1596,7 +1628,8 @@ pub fn splitCellBoundary(
 
         const cells = self.cursor.page_pin.cells(.all);
 
-        const left = cells[x - 1];
+        const left_idx = cellIndexBefore(x);
+        const left = cells[left_idx];
         switch (left.wide) {
             // There should not be spacer heads in the middle of the row.
             .spacer_head => unreachable,
@@ -1609,7 +1642,7 @@ pub fn splitCellBoundary(
                 self.clearCells(
                     page,
                     self.cursor.page_row,
-                    cells[x - 1 ..][0..2],
+                    cells[left_idx..][0..2],
                 );
             },
         }
@@ -1786,8 +1819,8 @@ pub inline fn resize(
         // implies a non-null saved_cursor.
         const sc = &self.saved_cursor.?;
         if (self.pages.pointFromPin(.active, p.*)) |pt| {
-            sc.x = @intCast(pt.active.x);
-            sc.y = @intCast(pt.active.y);
+            sc.x = cellCountFromUsize(pt.active.x);
+            sc.y = cellCountFromUsize(pt.active.y);
 
             // If we had pending wrap set and we're no longer at the end of
             // the line, we unset the pending wrap and move the cursor to
@@ -2175,8 +2208,12 @@ pub fn appendGrapheme(
             // the reloaded cursor pointers.
             const reloaded_cell: *Cell = switch (std.math.order(cell_idx, self.cursor.x)) {
                 .eq => self.cursor.page_cell,
-                .lt => self.cursorCellLeft(@intCast(self.cursor.x - cell_idx)),
-                .gt => self.cursorCellRight(@intCast(cell_idx - self.cursor.x)),
+                .lt => self.cursorCellLeft(cellCountFromUsize(
+                    @as(usize, self.cursor.x) -| cell_idx,
+                )),
+                .gt => self.cursorCellRight(cellCountFromUsize(
+                    cell_idx - @as(usize, self.cursor.x),
+                )),
             };
 
             self.cursor.page_pin.node.data.appendGrapheme(
@@ -2552,7 +2589,7 @@ pub fn selectLine(self: *const Screen, opts: SelectLine) ?Selection {
                 const x_rev = opts.pin.x - i;
                 if (cells[x_rev].semantic_content != v) {
                     var copy = it_prev;
-                    copy.x = @intCast(x_rev + 1);
+                    copy.x = cellCountFromUsize(x_rev + 1);
                     break :start_pin copy;
                 }
             }
@@ -2580,7 +2617,7 @@ pub fn selectLine(self: *const Screen, opts: SelectLine) ?Selection {
                     const cell = cells[x_rev];
                     if (cell.semantic_content != v) break :start_pin it_prev;
                     it_prev = p;
-                    it_prev.x = @intCast(x_rev);
+                    it_prev.x = cellCountFromUsize(x_rev);
                 }
 
                 continue;
@@ -2623,7 +2660,7 @@ pub fn selectLine(self: *const Screen, opts: SelectLine) ?Selection {
                 for (start_offset.., cells[start_offset..]) |x, cell| {
                     if (cell.semantic_content != v) {
                         var copy = p;
-                        copy.x = @intCast(x - 1);
+                        copy.x = cellCountFromUsize(x -| 1);
                         break :end_pin copy;
                     }
                 }
@@ -3234,7 +3271,7 @@ pub fn testWriteString(self: *Screen, text: []const u8) !void {
             continue;
         }
 
-        const width: usize = if (c <= 0xFF) 1 else @intCast(unicode.table.get(c).width);
+        const width: usize = if (c <= 0xFF) 1 else @as(usize, unicode.table.get(c).width);
         if (width == 0) {
             const cell = cell: {
                 var cell = self.cursorCellLeft(1);
@@ -3349,12 +3386,34 @@ pub fn testWriteString(self: *Screen, text: []const u8) !void {
             else => unreachable,
         }
 
-        if (self.cursor.x + 1 < self.pages.cols) {
+        if (hasCellsRight(self.pages.cols, self.cursor.x, 1)) {
             self.cursorRight(1);
         } else {
             self.cursor.pending_wrap = true;
         }
     }
+}
+
+test "Screen: cellIndexBefore saturates" {
+    const testing = std.testing;
+
+    try testing.expectEqual(@as(usize, 0), cellIndexBefore(0));
+    try testing.expectEqual(@as(usize, 4), cellIndexBefore(5));
+    try testing.expectEqual(
+        std.math.maxInt(size.CellCountInt),
+        cellCountFromUsize(@as(usize, std.math.maxInt(size.CellCountInt)) + 1),
+    );
+}
+
+test "Screen: cursor remaining boundary helpers" {
+    const testing = std.testing;
+
+    try testing.expect(hasCellsRight(5, 3, 1));
+    try testing.expect(!hasCellsRight(5, 4, 1));
+    try testing.expect(!hasCellsRight(5, 5, 1));
+    try testing.expect(hasRowsBelow(5, 3, 1));
+    try testing.expect(!hasRowsBelow(5, 4, 1));
+    try testing.expect(!hasRowsBelow(5, 5, 1));
 }
 
 test "Screen read and write" {

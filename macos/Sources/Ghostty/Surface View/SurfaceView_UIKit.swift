@@ -17,6 +17,20 @@ extension Ghostty {
             _surface
         }
 
+        private func validBackingPixelSize(_ size: CGSize, scale: CGFloat) -> (UInt32, UInt32)? {
+            guard scale.isFinite, scale > 0,
+                  size.width.isFinite, size.height.isFinite else { return nil }
+
+            let width = size.width * scale
+            let height = size.height * scale
+            let maxDimension = CGFloat(UInt32.max)
+            guard width.isFinite, height.isFinite,
+                  width >= 1, height >= 1,
+                  width <= maxDimension, height <= maxDimension else { return nil }
+
+            return (UInt32(width), UInt32(height))
+        }
+
         init(_ app: ghostty_app_t, baseConfig: SurfaceConfiguration? = nil, uuid: UUID? = nil) {
 
             // Initialize with some default frame size. The important thing is that this
@@ -63,11 +77,12 @@ extension Ghostty {
             // an animation (i.e. a fullscreen animation), the frame will not yet be updated.
             // The size represents our final size we're going for.
             let scale = self.contentScaleFactor
+            guard let pixelSize = validBackingPixelSize(size, scale: scale) else { return }
             ghostty_surface_set_content_scale(surface, scale, scale)
             ghostty_surface_set_size(
                 surface,
-                UInt32(size.width * scale),
-                UInt32(size.height * scale)
+                pixelSize.0,
+                pixelSize.1
             )
         }
 

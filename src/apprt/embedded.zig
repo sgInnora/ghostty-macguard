@@ -26,6 +26,22 @@ const log = std.log.scoped(.embedded_window);
 
 pub const resourcesDir = internal_os.resourcesDir;
 
+fn sanitizeContentScale(value: f64) f32 {
+    if (!std.math.isFinite(value)) return 1;
+
+    const max_scale =
+        @as(f64, @floatFromInt(std.math.maxInt(u16))) /
+        @as(f64, @floatFromInt(font.face.default_dpi));
+    return @floatCast(@min(@max(value, 1.0), max_scale));
+}
+
+fn sanitizeCursorPositionAxis(value: f64) ?f32 {
+    if (!std.math.isFinite(value)) return null;
+
+    const max: f64 = @floatCast(std.math.floatMax(f32));
+    return @floatCast(@min(@max(value, -max), max));
+}
+
 pub const App = struct {
     /// Because we only expect the embedding API to be used in embedded
     /// environments, the options are extern so that we can expose it
@@ -464,14 +480,15 @@ pub const Surface = struct {
     };
 
     pub fn init(self: *Surface, app: *App, opts: Options) !void {
+        const scale_factor = sanitizeContentScale(opts.scale_factor);
         self.* = .{
             .app = app,
             .platform = try .init(opts.platform_tag, opts.platform),
             .userdata = opts.userdata,
             .core_surface = undefined,
             .content_scale = .{
-                .x = @floatCast(opts.scale_factor),
-                .y = @floatCast(opts.scale_factor),
+                .x = scale_factor,
+                .y = scale_factor,
             },
             .size = .{ .width = 800, .height = 600 },
             .cursor_pos = .{ .x = -1, .y = -1 },
@@ -586,9 +603,9 @@ pub const Surface = struct {
         errdefer self.core_surface.deinit();
 
         // If our options requested a specific font-size, set that.
-        if (opts.font_size != 0) {
+        if (std.math.isFinite(opts.font_size) and opts.font_size > 0) {
             var font_size = self.core_surface.font_size;
-            font_size.points = opts.font_size;
+            font_size.points = std.math.clamp(opts.font_size, 1.0, 255.0);
             try self.core_surface.setFontSize(font_size);
         }
     }
@@ -778,12 +795,12 @@ pub const Surface = struct {
         // We are an embedded API so the caller can send us all sorts of
         // garbage. We want to make sure that the float values are valid
         // and we don't want to support fractional scaling below 1.
-        const x_scaled = @max(1, if (std.math.isNan(x)) 1 else x);
-        const y_scaled = @max(1, if (std.math.isNan(y)) 1 else y);
+        const x_scaled = sanitizeContentScale(x);
+        const y_scaled = sanitizeContentScale(y);
 
         self.content_scale = .{
-            .x = @floatCast(x_scaled),
-            .y = @floatCast(y_scaled),
+            .x = x_scaled,
+            .y = y_scaled,
         };
 
         self.core_surface.contentScaleCallback(self.content_scale) catch |err| {
@@ -859,11 +876,13 @@ pub const Surface = struct {
         y: f64,
         mods: input.Mods,
     ) void {
+        const unscaled_pos: apprt.CursorPos = .{
+            .x = sanitizeCursorPositionAxis(x) orelse return,
+            .y = sanitizeCursorPositionAxis(y) orelse return,
+        };
+
         // Convert our unscaled x/y to scaled.
-        const pos = self.cursorPosToPixels(.{
-            .x = @floatCast(x),
-            .y = @floatCast(y),
-        }) catch |err| {
+        const pos = self.cursorPosToPixels(unscaled_pos) catch |err| {
             log.err(
                 "error converting cursor pos to scaled pixels in cursor pos callback err={}",
                 .{err},
@@ -984,7 +1003,14 @@ pub const Surface = struct {
     /// all our interface works in pixels.
     fn cursorPosToPixels(self: *const Surface, pos: apprt.CursorPos) !apprt.CursorPos {
         const scale = try self.getContentScale();
-        return .{ .x = pos.x * scale.x, .y = pos.y * scale.y };
+        return .{
+            .x = sanitizeCursorPositionAxis(
+                @as(f64, @floatCast(pos.x)) * @as(f64, @floatCast(scale.x)),
+            ) orelse return error.InvalidCursorPosition,
+            .y = sanitizeCursorPositionAxis(
+                @as(f64, @floatCast(pos.y)) * @as(f64, @floatCast(scale.y)),
+            ) orelse return error.InvalidCursorPosition,
+        };
     }
 };
 
@@ -1111,15 +1137,17 @@ pub const Inspector = struct {
         _ = y;
         cimgui.c.ImGui_SetCurrentContext(self.ig_ctx);
 
+        const scale = sanitizeContentScale(x);
+
         // Cache our scale because we use it for cursor position calculations.
-        self.content_scale = x;
+        self.content_scale = @floatCast(scale);
 
         // Setup a new style and scale it appropriately. We must use the
         // ImGuiStyle constructor to get proper default values (e.g.,
         // CurveTessellationTol) rather than zero-initialized values.
         var style: cimgui.c.ImGuiStyle = undefined;
         cimgui.ext.ImGuiStyle_ImGuiStyle(&style);
-        cimgui.c.ImGuiStyle_ScaleAllSizes(&style, @floatCast(x));
+        cimgui.c.ImGuiStyle_ScaleAllSizes(&style, scale);
         const active_style = cimgui.c.ImGui_GetStyle();
         active_style.* = style;
     }
@@ -1168,8 +1196,8 @@ pub const Inspector = struct {
         const scale: f64 = if (mods.precision) 0.1 else 1.0;
         cimgui.c.ImGuiIO_AddMouseWheelEvent(
             io,
-            @floatCast(xoff * scale),
-            @floatCast(yoff * scale),
+            sanitizeCursorPositionAxis(xoff * scale) orelse 0,
+            sanitizeCursorPositionAxis(yoff * scale) orelse 0,
         );
     }
 
@@ -1179,8 +1207,8 @@ pub const Inspector = struct {
         const io: *cimgui.c.ImGuiIO = cimgui.c.ImGui_GetIO();
         cimgui.c.ImGuiIO_AddMousePosEvent(
             io,
-            @floatCast(x * self.content_scale),
-            @floatCast(y * self.content_scale),
+            sanitizeCursorPositionAxis(x * self.content_scale) orelse return,
+            sanitizeCursorPositionAxis(y * self.content_scale) orelse return,
         );
     }
 

@@ -221,15 +221,25 @@ pub fn surfaceSize(self: *const Metal) !struct { width: u32, height: u32 } {
     // possible texture size since we can't create a screen buffer (texture)
     // larger than that.
     return .{
-        .width = @min(
-            @as(u32, @intFromFloat(bounds.size.width * scale)),
-            self.max_texture_size,
-        ),
-        .height = @min(
-            @as(u32, @intFromFloat(bounds.size.height * scale)),
-            self.max_texture_size,
-        ),
+        .width = layerPixelDimension(bounds.size.width, scale, self.max_texture_size),
+        .height = layerPixelDimension(bounds.size.height, scale, self.max_texture_size),
     };
+}
+
+fn layerPixelDimension(points: f64, scale: f64, max: u32) u32 {
+    if (!std.math.isFinite(points) or
+        !std.math.isFinite(scale) or
+        points <= 0 or
+        scale <= 0)
+    {
+        return 1;
+    }
+
+    const pixels = points * scale;
+    if (!std.math.isFinite(pixels) or pixels <= 0) return 1;
+
+    const max_float: f64 = @floatFromInt(max);
+    return @intFromFloat(@min(@floor(pixels), max_float));
 }
 
 /// Initialize a new render target which can be presented by this API.

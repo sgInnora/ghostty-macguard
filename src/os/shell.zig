@@ -99,6 +99,7 @@ pub const ShellEscapeWriter = struct {
 
     fn drain(w: *Writer, data: []const []const u8, splat: usize) Writer.Error!usize {
         const self: *ShellEscapeWriter = @fieldParentPtr("writer", w);
+        if (data.len == 0) return 0;
 
         // TODO: This is a very naive implementation and does not really make
         // full use of the post-Writergate API. However, since we know that

@@ -32,6 +32,21 @@ const WeakRef = @import("../weak_ref.zig").WeakRef;
 
 const log = std.log.scoped(.gtk_ghostty_window);
 
+fn wrappedTabPosition(pos: c_int, total: c_int, amount: isize) c_int {
+    assert(total > 0);
+    assert(pos >= 0);
+    assert(pos < total);
+
+    const total_isize: isize = @intCast(total);
+    const pos_isize: isize = @intCast(pos);
+    const amount_mod = @mod(amount, total_isize);
+    const desired = if (pos_isize >= total_isize - amount_mod)
+        pos_isize - (total_isize - amount_mod)
+    else
+        pos_isize + amount_mod;
+    return @intCast(desired);
+}
+
 pub const Window = extern struct {
     const Self = @This();
     parent_instance: Parent,
@@ -585,16 +600,7 @@ pub const Window = extern struct {
         const pos = tab_view.getPagePosition(page);
 
         // Move it
-        const desired_pos: c_int = desired: {
-            const initial: c_int = @intCast(pos + amount);
-            const max = total - 1;
-            break :desired if (initial < 0)
-                max + initial + 1
-            else if (initial > max)
-                initial - max - 1
-            else
-                initial;
-        };
+        const desired_pos = wrappedTabPosition(pos, total, amount);
         assert(desired_pos >= 0);
         assert(desired_pos < total);
 

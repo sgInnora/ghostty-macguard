@@ -27,7 +27,7 @@ pub fn printfQDecode(writer: *std.Io.Writer, buf: []const u8) (std.Io.Writer.Err
                 src += 1;
             },
             '\\' => {
-                if (src + 1 >= data.len) return error.DecodeError;
+                if (data.len - src < 2) return error.DecodeError;
                 switch (data[src + 1]) {
                     ' ',
                     '\\',
@@ -172,7 +172,7 @@ pub fn urlPercentDecode(writer: *std.Io.Writer, buf: []const u8) (std.Io.Writer.
                 src += 1;
             },
             '%' => {
-                if (src + 2 >= buf.len) return error.DecodeError;
+                if (buf.len - src < 3) return error.DecodeError;
                 switch (buf[src + 1]) {
                     '0'...'9', 'a'...'f', 'A'...'F' => {
                         switch (buf[src + 2]) {

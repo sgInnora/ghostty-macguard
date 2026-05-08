@@ -53,14 +53,14 @@ class DockTilePlugin: NSObject, NSDockTilePlugIn {
         if #available(macOS 26.0, *) {
             #if DEBUG
             // Use the `Blueprint` icon to distinguish Debug from Release builds.
-            appIcon = pluginBundle.image(forResource: "BlueprintImage")!
+            appIcon = pluginBundle.image(forResource: "BlueprintImage")
             #else
             // Reset to Ghostty.icon
             appIcon = nil
             #endif
         } else {
             // Use the bundled icon to keep the corner radius consistent with pre-Tahoe apps.
-            appIcon = pluginBundle.image(forResource: "AppIconImage")!
+            appIcon = pluginBundle.image(forResource: "AppIconImage")
         }
         dockTile.setIcon(appIcon)
     }

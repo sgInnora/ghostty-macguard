@@ -13,7 +13,7 @@ class AppDelegate: NSObject,
     // The application logger. We should probably move this at some point to a dedicated
     // class/struct but for now it lives here! 🤷‍♂️
     static let logger = Logger(
-        subsystem: Bundle.main.bundleIdentifier!,
+        subsystem: Ghostty.loggingSubsystem,
         category: String(describing: AppDelegate.self)
     )
 
@@ -813,14 +813,14 @@ class AppDelegate: NSObject,
         let c = ConfigurationErrorsController.sharedInstance
         c.errors = config.errors
         if c.errors.count > 0 {
-            if c.window == nil || !c.window!.isVisible {
+            if c.window?.isVisible != true {
                 c.showWindow(self)
             }
         }
 
         // We need to handle our global event tap depending on if there are global
         // events that we care about in Ghostty.
-        if ghostty_app_has_global_keybinds(ghostty.app!) {
+        if let app = ghostty.app, ghostty_app_has_global_keybinds(app) {
             if timeSinceLaunch > 5 {
                 // If the process has been running for awhile we enable right away
                 // because no windows are likely to pop up.

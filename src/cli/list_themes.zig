@@ -444,16 +444,20 @@ const Preview = struct {
                             self.mode = .help;
                         if (key.matches('/', .{}))
                             self.mode = .search;
-                        if (key.matchesAny(&.{ vaxis.Key.enter, vaxis.Key.kp_enter }, .{}))
+                        if (key.matchesAny(&.{ vaxis.Key.enter, vaxis.Key.kp_enter }, .{}) and
+                            self.filtered.items.len > 0)
+                        {
                             self.mode = .save;
+                        }
                         if (key.matchesAny(&.{ 'x', '/' }, .{ .ctrl = true })) {
                             self.text_input.buf.clearRetainingCapacity();
                             try self.updateFiltered();
                         }
                         if (key.matchesAny(&.{ vaxis.Key.home, vaxis.Key.kp_home }, .{}))
                             self.current = 0;
-                        if (key.matchesAny(&.{ vaxis.Key.end, vaxis.Key.kp_end }, .{}))
-                            self.current = self.filtered.items.len - 1;
+                        if (key.matchesAny(&.{ vaxis.Key.end, vaxis.Key.kp_end }, .{})) {
+                            self.current = if (self.filtered.items.len > 0) self.filtered.items.len - 1 else 0;
+                        }
                         if (key.matchesAny(&.{ 'j', '+', vaxis.Key.down, vaxis.Key.kp_down, vaxis.Key.kp_add }, .{}))
                             self.down(1);
                         if (key.matchesAny(&.{ vaxis.Key.page_down, vaxis.Key.kp_down }, .{}))
@@ -466,18 +470,23 @@ const Preview = struct {
                             self.hex = true;
                         if (key.matches('d', .{}))
                             self.hex = false;
-                        if (key.matches('c', .{}))
-                            try self.vx.copyToSystemClipboard(
-                                self.tty.writer(),
-                                self.themes[self.filtered.items[self.current]].theme,
-                                alloc,
-                            )
-                        else if (key.matches('c', .{ .shift = true }))
-                            try self.vx.copyToSystemClipboard(
-                                self.tty.writer(),
-                                self.themes[self.filtered.items[self.current]].path,
-                                alloc,
-                            );
+                        if (key.matches('c', .{})) {
+                            if (self.current < self.filtered.items.len) {
+                                try self.vx.copyToSystemClipboard(
+                                    self.tty.writer(),
+                                    self.themes[self.filtered.items[self.current]].theme,
+                                    alloc,
+                                );
+                            }
+                        } else if (key.matches('c', .{ .shift = true })) {
+                            if (self.current < self.filtered.items.len) {
+                                try self.vx.copyToSystemClipboard(
+                                    self.tty.writer(),
+                                    self.themes[self.filtered.items[self.current]].path,
+                                    alloc,
+                                );
+                            }
+                        }
                         if (key.matches('f', .{})) {
                             switch (self.theme_filter) {
                                 .all => self.theme_filter = .dark,
@@ -1644,7 +1653,7 @@ const Preview = struct {
                         break :line it.next() orelse unreachable;
                     };
                     const word_len: u16 = @intCast(word.len);
-                    if (col + word.len > child.width) {
+                    if (word_len > child.width or col > child.width - word_len) {
                         row += 1;
                         col = 2;
                     }

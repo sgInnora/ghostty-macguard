@@ -8,7 +8,8 @@ const renderer_size = @import("../../renderer/size.zig");
 const point = @import("../point.zig");
 const terminal_mouse = @import("../mouse.zig");
 const mouse_event = @import("mouse_event.zig");
-const Result = @import("result.zig").Result;
+const c_result = @import("result.zig");
+const Result = c_result.Result;
 const Event = mouse_event.Event;
 const Terminal = @import("terminal.zig").Terminal;
 const ZigTerminal = @import("../Terminal.zig");
@@ -238,9 +239,7 @@ pub fn encode(
                 count_opts,
             ) catch unreachable;
 
-            // Discarding always uses a u64. If we're on 32-bit systems
-            // we cast down. We should make this safer in the future.
-            out_written.* = @intCast(discarding.count);
+            out_written.* = c_result.discardingCountToUsize(discarding.count);
             return .out_of_space;
         },
     };

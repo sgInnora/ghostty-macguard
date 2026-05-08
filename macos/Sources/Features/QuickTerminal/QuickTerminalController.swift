@@ -355,9 +355,10 @@ class QuickTerminalController: BaseTerminalController {
         // animate out.
         if surfaceTree.isEmpty,
            let ghostty_app = ghostty.app {
-            if let tree = restorationState?.surfaceTree, !tree.isEmpty {
+            if let tree = restorationState?.surfaceTree,
+               let firstView = tree.first {
                 surfaceTree = tree
-                let view = tree.first(where: { $0.id.uuidString == restorationState?.focusedSurface }) ?? tree.first!
+                let view = tree.first(where: { $0.id.uuidString == restorationState?.focusedSurface }) ?? firstView
                 focusedSurface = view
                 // Add a short delay to check if the correct surface is focused.
                 // Each SurfaceWrapper defaults its FocusedValue to itself; without this delay,

@@ -36,7 +36,20 @@ target: gl.Texture.Target,
 pub const Error = error{
     /// An OpenGL API call failed.
     OpenGLFailed,
+
+    /// The requested texture dimensions cannot be represented safely.
+    OpenGLTextureTooLarge,
 };
+
+fn glSize(value: usize) Error!gl.c.GLsizei {
+    return std.math.cast(gl.c.GLsizei, value) orelse
+        error.OpenGLTextureTooLarge;
+}
+
+fn glOffset(value: usize) Error!gl.c.GLint {
+    return std.math.cast(gl.c.GLint, value) orelse
+        error.OpenGLTextureTooLarge;
+}
 
 /// Initialize a texture
 pub fn init(
@@ -57,8 +70,8 @@ pub fn init(
         texbind.image2D(
             0,
             opts.internal_format,
-            @intCast(width),
-            @intCast(height),
+            try glSize(width),
+            try glSize(height),
             opts.format,
             .UnsignedByte,
             if (data) |d| @ptrCast(d.ptr) else null,
@@ -93,12 +106,25 @@ pub fn replaceRegion(
     defer texbind.unbind();
     texbind.subImage2D(
         0,
-        @intCast(x),
-        @intCast(y),
-        @intCast(width),
-        @intCast(height),
+        try glOffset(x),
+        try glOffset(y),
+        try glSize(width),
+        try glSize(height),
         self.format,
         .UnsignedByte,
         data.ptr,
     ) catch return error.OpenGLFailed;
+}
+
+test "opengl texture GL size helpers" {
+    try std.testing.expectEqual(@as(gl.c.GLsizei, 42), try glSize(42));
+    try std.testing.expectEqual(@as(gl.c.GLint, 7), try glOffset(7));
+    try std.testing.expectError(
+        error.OpenGLTextureTooLarge,
+        glSize(@as(usize, @intCast(std.math.maxInt(gl.c.GLsizei))) + 1),
+    );
+    try std.testing.expectError(
+        error.OpenGLTextureTooLarge,
+        glOffset(@as(usize, @intCast(std.math.maxInt(gl.c.GLint))) + 1),
+    );
 }

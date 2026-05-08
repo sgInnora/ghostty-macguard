@@ -96,9 +96,31 @@ extension ColorizedGhosttyIcon: Codable {
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        let screenColorHexes = try screenColors.enumerated().map { index, color in
+            guard let hex = color.hexString else {
+                throw EncodingError.invalidValue(
+                    color,
+                    EncodingError.Context(
+                        codingPath: container.codingPath + [CodingKeys.screenColors],
+                        debugDescription: "Failed to encode screen color at index \(index)"
+                    )
+                )
+            }
+            return hex
+        }
+        guard let ghostColorHex = ghostColor.hexString else {
+            throw EncodingError.invalidValue(
+                ghostColor,
+                EncodingError.Context(
+                    codingPath: container.codingPath + [CodingKeys.ghostColor],
+                    debugDescription: "Failed to encode ghost color"
+                )
+            )
+        }
+
         try container.encode(CodingKeys.currentVersion, forKey: .version)
-        try container.encode(screenColors.compactMap(\.hexString), forKey: .screenColors)
-        try container.encode(ghostColor.hexString, forKey: .ghostColor)
+        try container.encode(screenColorHexes, forKey: .screenColors)
+        try container.encode(ghostColorHex, forKey: .ghostColor)
         try container.encode(frame, forKey: .frame)
     }
 
@@ -108,8 +130,15 @@ extension ColorizedGhosttyIcon: Codable {
 
 extension ColorizedGhosttyIcon: Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.frame == rhs.frame &&
-            lhs.screenColors.compactMap(\.hexString) == rhs.screenColors.compactMap(\.hexString) &&
-            lhs.ghostColor.hexString == rhs.ghostColor.hexString
+        let lhsScreenColors = lhs.screenColors.map(\.hexString)
+        let rhsScreenColors = rhs.screenColors.map(\.hexString)
+        guard lhsScreenColors.allSatisfy({ $0 != nil }),
+              rhsScreenColors.allSatisfy({ $0 != nil }),
+              let lhsGhostColor = lhs.ghostColor.hexString,
+              let rhsGhostColor = rhs.ghostColor.hexString else { return false }
+
+        return lhs.frame == rhs.frame &&
+            lhsScreenColors == rhsScreenColors &&
+            lhsGhostColor == rhsGhostColor
     }
 }

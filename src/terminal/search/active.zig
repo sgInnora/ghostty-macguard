@@ -78,16 +78,19 @@ pub const ActiveSearch = struct {
 
         // Next, add enough overlap to cover needle.len - 1 bytes (if it
         // exists) so we can cover the overlap.
-        while (node_) |node| : (node_ = node.prev) {
-            // If the last row of this node isn't wrapped we can't overlap.
-            const row = node.data.getRow(node.data.size.rows - 1);
-            if (!row.wrap) break;
+        const overlap_len = self.window.overlapLen();
+        if (overlap_len > 0) {
+            while (node_) |node| : (node_ = node.prev) {
+                // If the last row of this node isn't wrapped we can't overlap.
+                const row = node.data.getRow(node.data.size.rows - 1);
+                if (!row.wrap) break;
 
-            // We could be more accurate here and count bytes since the
-            // last wrap but its complicated and unlikely multiple pages
-            // wrap so this should be fine.
-            const added = try self.window.append(node);
-            if (added >= self.window.needle.len - 1) break;
+                // We could be more accurate here and count bytes since the
+                // last wrap but its complicated and unlikely multiple pages
+                // wrap so this should be fine.
+                const added = try self.window.append(node);
+                if (added >= overlap_len) break;
+            }
         }
 
         // Return the last node we added to our window.

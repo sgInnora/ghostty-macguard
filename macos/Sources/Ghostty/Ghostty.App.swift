@@ -61,7 +61,10 @@ extension Ghostty {
                 userdata: Unmanaged.passUnretained(self).toOpaque(),
                 supports_selection_clipboard: true,
                 wakeup_cb: { userdata in App.wakeup(userdata) },
-                action_cb: { app, target, action in App.action(app!, target: target, action: action) },
+                action_cb: { app, target, action in
+                    guard let app else { return false }
+                    return App.action(app, target: target, action: action)
+                },
                 read_clipboard_cb: { userdata, loc, state in App.readClipboard(userdata, location: loc, state: state) },
                 confirm_read_clipboard_cb: { userdata, str, state, request in App.confirmReadClipboard(userdata, string: str, state: state, request: request ) },
                 write_clipboard_cb: { userdata, loc, content, len, confirm in
@@ -133,7 +136,7 @@ extension Ghostty {
             action.kind = GHOSTTY_ACTION_OPEN_URL_KIND_TEXT
             fileURL.withCString { cStr in
                 action.url = cStr
-                action.len = UInt(fileURL.count)
+                action.len = UInt(fileURL.lengthOfBytes(using: .utf8))
                 _ = App.openURL(action)
             }
             #else
@@ -147,25 +150,35 @@ extension Ghostty {
 
             // Soft updates just call with our existing config
             if soft {
-                ghostty_app_update_config(app, config.config!)
+                guard let currentConfig = config.config else {
+                    Ghostty.logger.warning("failed to reload configuration: current config unavailable")
+                    return
+                }
+
+                ghostty_app_update_config(app, currentConfig)
                 return
             }
 
             // Hard or full updates have to reload the full configuration
             let newConfig = Config(at: configPath)
-            guard newConfig.loaded else {
+            guard let reloadedConfig = newConfig.config else {
                 Ghostty.logger.warning("failed to reload configuration")
                 return
             }
 
-            ghostty_app_update_config(app, newConfig.config!)
+            ghostty_app_update_config(app, reloadedConfig)
             /// applied config will be updated in ``Self.configChange(_:target:v:)``
         }
 
         func reloadConfig(surface: ghostty_surface_t, soft: Bool = false) {
             // Soft updates just call with our existing config
             if soft {
-                ghostty_surface_update_config(surface, config.config!)
+                guard let currentConfig = config.config else {
+                    Ghostty.logger.warning("failed to reload surface configuration: current config unavailable")
+                    return
+                }
+
+                ghostty_surface_update_config(surface, currentConfig)
                 return
             }
 
@@ -173,12 +186,12 @@ extension Ghostty {
             // NOTE: We never set this on self.config because this is a surface-only
             // config. We free it after the call.
             let newConfig = Config(at: configPath)
-            guard newConfig.loaded else {
+            guard let reloadedConfig = newConfig.config else {
                 Ghostty.logger.warning("failed to reload configuration")
                 return
             }
 
-            ghostty_surface_update_config(surface, newConfig.config!)
+            ghostty_surface_update_config(surface, reloadedConfig)
         }
 
         /// Request that the given surface is closed. This will trigger the full normal surface close event
@@ -323,7 +336,7 @@ extension Ghostty {
         // MARK: Ghostty Callbacks (macOS)
 
         static func closeSurface(_ userdata: UnsafeMutableRawPointer?, processAlive: Bool) {
-            let surface = self.surfaceUserdata(from: userdata)
+            guard let surface = self.surfaceUserdata(from: userdata) else { return }
             NotificationCenter.default.post(name: Notification.ghosttyCloseSurface, object: surface, userInfo: [
                 "process_alive": processAlive,
             ])
@@ -334,7 +347,7 @@ extension Ghostty {
             location: ghostty_clipboard_e,
             state: UnsafeMutableRawPointer?
         ) -> Bool {
-            let surfaceView = self.surfaceUserdata(from: userdata)
+            guard let surfaceView = self.surfaceUserdata(from: userdata) else { return false }
             guard let surface = surfaceView.surface else { return false }
 
             // Get our pasteboard
@@ -354,8 +367,8 @@ extension Ghostty {
             state: UnsafeMutableRawPointer?,
             request: ghostty_clipboard_request_e
         ) {
-            let surface = self.surfaceUserdata(from: userdata)
-            guard let valueStr = String(cString: string!, encoding: .utf8) else { return }
+            guard let surface = self.surfaceUserdata(from: userdata) else { return }
+            guard let valueStr = Ghostty.cString(string) else { return }
             guard let request = Ghostty.ClipboardRequest.from(request: request) else { return }
             NotificationCenter.default.post(
                 name: Notification.confirmClipboard,
@@ -386,7 +399,7 @@ extension Ghostty {
             len: Int,
             confirm: Bool
         ) {
-            let surface = self.surfaceUserdata(from: userdata)
+            guard let surface = self.surfaceUserdata(from: userdata) else { return }
             guard let pasteboard = NSPasteboard.ghostty(location) else { return }
             guard let content = content, len > 0 else { return }
 
@@ -432,7 +445,8 @@ extension Ghostty {
         }
 
         static func wakeup(_ userdata: UnsafeMutableRawPointer?) {
-            let state = Unmanaged<App>.fromOpaque(userdata!).takeUnretainedValue()
+            guard let userdata else { return }
+            let state = Unmanaged<App>.fromOpaque(userdata).takeUnretainedValue()
 
             // Wakeup can be called from any thread so we schedule the app tick
             // from the main thread. There is probably some improvements we can make
@@ -467,8 +481,9 @@ extension Ghostty {
         }
 
         /// Returns the surface view from the userdata.
-        static private func surfaceUserdata(from userdata: UnsafeMutableRawPointer?) -> SurfaceView {
-            return Unmanaged<SurfaceView>.fromOpaque(userdata!).takeUnretainedValue()
+        static private func surfaceUserdata(from userdata: UnsafeMutableRawPointer?) -> SurfaceView? {
+            guard let userdata else { return nil }
+            return Unmanaged<SurfaceView>.fromOpaque(userdata).takeUnretainedValue()
         }
 
         static private func surfaceView(from surface: ghostty_surface_t) -> SurfaceView? {
@@ -707,7 +722,7 @@ extension Ghostty {
         private static func openURL(
             _ v: ghostty_action_open_url_s
         ) -> Bool {
-            let action = Ghostty.Action.OpenURL(c: v)
+            guard let action = Ghostty.Action.OpenURL(c: v) else { return false }
 
             // If the URL doesn't have a valid scheme we assume its a file path. The URL
             // initializer will gladly take invalid URLs (e.g. plain file paths) and turn
@@ -1382,8 +1397,8 @@ extension Ghostty {
             case GHOSTTY_TARGET_SURFACE:
                 guard let surface = target.target.surface else { return }
                 guard let surfaceView = self.surfaceView(from: surface) else { return }
-                guard let title = String(cString: n.title!, encoding: .utf8) else { return }
-                guard let body = String(cString: n.body!, encoding: .utf8) else { return }
+                guard let title = Ghostty.cString(n.title),
+                      let body = Ghostty.cString(n.body) else { return }
                 showDesktopNotification(surfaceView, title: title, body: body)
 
             default:
@@ -1602,7 +1617,7 @@ extension Ghostty {
             case GHOSTTY_TARGET_SURFACE:
                 guard let surface = target.target.surface else { return }
                 guard let surfaceView = self.surfaceView(from: surface) else { return }
-                guard let title = String(cString: v.title!, encoding: .utf8) else { return }
+                guard let title = Ghostty.cString(v.title) else { return }
                 surfaceView.setTitle(title)
 
             default:
@@ -1621,7 +1636,7 @@ extension Ghostty {
                 return false
 
             case GHOSTTY_TARGET_SURFACE:
-                guard let title = String(cString: v.title!, encoding: .utf8) else { return false }
+                guard let title = Ghostty.cString(v.title) else { return false }
                 let titleOverride = title.isEmpty ? nil : title
                 guard let surface = target.target.surface else { return false }
                 guard let surfaceView = self.surfaceView(from: surface) else { return false }
@@ -1736,7 +1751,7 @@ extension Ghostty {
             case GHOSTTY_TARGET_SURFACE:
                 guard let surface = target.target.surface else { return }
                 guard let surfaceView = self.surfaceView(from: surface) else { return }
-                guard let pwd = String(cString: v.pwd!, encoding: .utf8) else { return }
+                guard let pwd = Ghostty.cString(v.pwd) else { return }
                 surfaceView.pwd = pwd
 
             default:
@@ -1807,9 +1822,12 @@ extension Ghostty {
                     surfaceView.hoverUrl = nil
                     return
                 }
+                guard let hoverUrl = Ghostty.utf8String(bytes: v.url, count: v.len) else {
+                    surfaceView.hoverUrl = nil
+                    return
+                }
 
-                let buffer = Data(bytes: v.url!, count: v.len)
-                surfaceView.hoverUrl = String(data: buffer, encoding: .utf8)
+                surfaceView.hoverUrl = hoverUrl
 
             default:
                 assertionFailure()
@@ -2227,11 +2245,12 @@ extension Ghostty {
                 case GHOSTTY_TARGET_SURFACE:
                     guard let surface = target.target.surface else { return }
                     guard let surfaceView = self.surfaceView(from: surface) else { return }
+                    guard let colorChange = Action.ColorChange(c: change) else { return }
                     NotificationCenter.default.post(
                         name: .ghosttyColorDidChange,
                         object: surfaceView,
                         userInfo: [
-                            SwiftUI.Notification.Name.GhosttyColorChangeKey: Action.ColorChange(c: change)
+                            SwiftUI.Notification.Name.GhosttyColorChangeKey: colorChange
                         ]
                     )
 

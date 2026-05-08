@@ -28,6 +28,7 @@ extension Ghostty {
         /// Set the content scale of the inspector.
         @MainActor
         func setContentScale(x: Double, y: Double) {
+            guard x.isFinite, y.isFinite, x > 0, y > 0 else { return }
             ghostty_inspector_set_content_scale(inspector, x, y)
         }
 
@@ -50,12 +51,14 @@ extension Ghostty {
         /// Send a mouse position event to the inspector.
         @MainActor
         func mousePos(x: Double, y: Double) {
+            guard x.isFinite, y.isFinite else { return }
             ghostty_inspector_mouse_pos(inspector, x, y)
         }
 
         /// Send a mouse scroll event to the inspector.
         @MainActor
         func mouseScroll(x: Double, y: Double, mods: ghostty_input_scroll_mods_t) {
+            guard x.isFinite, y.isFinite else { return }
             ghostty_inspector_mouse_scroll(inspector, x, y, mods)
         }
 
@@ -72,6 +75,7 @@ extension Ghostty {
         /// Send text to the inspector.
         @MainActor
         func text(_ text: String) {
+            guard !text.isEmpty, !text.contains("\0") else { return }
             text.withCString { ptr in
                 ghostty_inspector_text(inspector, ptr)
             }

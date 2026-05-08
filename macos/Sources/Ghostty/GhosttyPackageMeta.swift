@@ -5,9 +5,11 @@ import os
 // `extension Ghostty` to add more to it. This purposely has minimal
 // dependencies so things like our dock tile plugin can use it.
 enum Ghostty {
+    static let loggingSubsystem = Bundle.main.bundleIdentifier ?? "com.mitchellh.ghostty"
+
     // The primary logger used by the GhosttyKit libraries.
     static let logger = Logger(
-        subsystem: Bundle.main.bundleIdentifier!,
+        subsystem: loggingSubsystem,
         category: "ghostty"
     )
 

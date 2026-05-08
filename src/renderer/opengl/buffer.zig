@@ -37,7 +37,7 @@ pub fn Buffer(comptime T: type) type {
             const binding = try buffer.bind(opts.target);
             defer binding.unbind();
 
-            try binding.setDataNullManual(len * @sizeOf(T), opts.usage);
+            try binding.setDataNullManual(try byteLen(len), opts.usage);
 
             return .{
                 .buffer = buffer,
@@ -59,12 +59,21 @@ pub fn Buffer(comptime T: type) type {
             return .{
                 .buffer = buffer,
                 .opts = opts,
-                .len = data.len * @sizeOf(T),
+                .len = data.len,
             };
         }
 
         pub fn deinit(self: Self) void {
             self.buffer.destroy();
+        }
+
+        fn byteLen(items: usize) !usize {
+            return std.math.mul(usize, items, @sizeOf(T)) catch
+                error.OpenGLBufferTooLarge;
+        }
+
+        fn allocationLength(required_items: usize) usize {
+            return std.math.mul(usize, required_items, 2) catch required_items;
         }
 
         /// Sync new contents to the buffer. The data is expected to be the
@@ -80,11 +89,12 @@ pub fn Buffer(comptime T: type) type {
             // If we need more space than our buffer has, we need to reallocate.
             if (data.len > self.len) {
                 // Reallocate the buffer to hold double what we require.
-                self.len = data.len * 2;
+                const new_len = allocationLength(data.len);
                 try binding.setDataNullManual(
-                    self.len * @sizeOf(T),
+                    try byteLen(new_len),
                     self.opts.usage,
                 );
+                self.len = new_len;
             }
 
             // We can fit within the buffer so we can just replace bytes.
@@ -99,17 +109,19 @@ pub fn Buffer(comptime T: type) type {
 
             var total_len: usize = 0;
             for (lists) |list| {
-                total_len += list.items.len;
+                total_len = std.math.add(usize, total_len, list.items.len) catch
+                    return error.OpenGLBufferTooLarge;
             }
 
             // If we need more space than our buffer has, we need to reallocate.
             if (total_len > self.len) {
                 // Reallocate the buffer to hold double what we require.
-                self.len = total_len * 2;
+                const new_len = allocationLength(total_len);
                 try binding.setDataNullManual(
-                    self.len * @sizeOf(T),
+                    try byteLen(new_len),
                     self.opts.usage,
                 );
+                self.len = new_len;
             }
 
             // We can fit within the buffer so we can just replace bytes.
@@ -117,7 +129,7 @@ pub fn Buffer(comptime T: type) type {
 
             for (lists) |list| {
                 try binding.setSubData(i, list.items);
-                i += list.items.len * @sizeOf(T);
+                i += try byteLen(list.items.len);
             }
 
             return total_len;

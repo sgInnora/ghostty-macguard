@@ -125,6 +125,11 @@ private struct UpdateAvailableView: View {
     let dismiss: DismissAction
 
     private let labelWidth: CGFloat = 60
+    private var contentLengthByteCount: Int64? {
+        let contentLength = update.appcastItem.contentLength
+        guard contentLength > 0 else { return nil }
+        return contentLength > UInt64(Int64.max) ? Int64.max : Int64(contentLength)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -142,12 +147,12 @@ private struct UpdateAvailableView: View {
                         }
                         .font(.system(size: 11))
 
-                        if update.appcastItem.contentLength > 0 {
+                        if let contentLengthByteCount {
                             HStack(spacing: 6) {
                                 Text("Size:")
                                     .foregroundColor(.secondary)
                                     .frame(width: labelWidth, alignment: .trailing)
-                                Text(ByteCountFormatter.string(fromByteCount: Int64(update.appcastItem.contentLength), countStyle: .file))
+                                Text(ByteCountFormatter.string(fromByteCount: contentLengthByteCount, countStyle: .file))
                             }
                             .font(.system(size: 11))
                         }
@@ -227,8 +232,7 @@ private struct DownloadingView: View {
                 Text("Downloading Update")
                     .font(.system(size: 13, weight: .semibold))
 
-                if let expectedLength = download.expectedLength, expectedLength > 0 {
-                    let progress = min(1, max(0, Double(download.progress) / Double(expectedLength)))
+                if let progress = download.fractionComplete {
                     VStack(alignment: .leading, spacing: 6) {
                         ProgressView(value: progress)
                         Text(String(format: "%.0f%%", progress * 100))
@@ -264,8 +268,8 @@ private struct ExtractingView: View {
                 .font(.system(size: 13, weight: .semibold))
 
             VStack(alignment: .leading, spacing: 6) {
-                ProgressView(value: min(1, max(0, extracting.progress)), total: 1.0)
-                Text(String(format: "%.0f%%", min(1, max(0, extracting.progress)) * 100))
+                ProgressView(value: extracting.fractionComplete, total: 1.0)
+                Text(String(format: "%.0f%%", extracting.fractionComplete * 100))
                     .font(.system(size: 11))
                     .foregroundColor(.secondary)
             }

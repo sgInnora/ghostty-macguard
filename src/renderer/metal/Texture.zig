@@ -34,7 +34,27 @@ bpp: usize,
 pub const Error = error{
     /// A Metal API call failed.
     MetalFailed,
+
+    /// The requested texture dimensions cannot be represented safely.
+    TextureTooLarge,
 };
+
+fn byteLen(width: usize, height: usize, bpp: usize) Error!usize {
+    const pixels = std.math.mul(usize, width, height) catch
+        return error.TextureTooLarge;
+    return std.math.mul(usize, pixels, bpp) catch
+        error.TextureTooLarge;
+}
+
+fn rowByteLen(width: usize, bpp: usize) Error!c_ulong {
+    const len = std.math.mul(usize, width, bpp) catch
+        return error.TextureTooLarge;
+    return std.math.cast(c_ulong, len) orelse error.TextureTooLarge;
+}
+
+fn objcSize(value: usize) Error!c_ulong {
+    return std.math.cast(c_ulong, value) orelse error.TextureTooLarge;
+}
 
 /// Initialize a texture
 pub fn init(
@@ -54,8 +74,8 @@ pub fn init(
 
     // Set our properties
     desc.setProperty("pixelFormat", @intFromEnum(opts.pixel_format));
-    desc.setProperty("width", @as(c_ulong, width));
-    desc.setProperty("height", @as(c_ulong, height));
+    desc.setProperty("width", try objcSize(width));
+    desc.setProperty("height", try objcSize(height));
     desc.setProperty("resourceOptions", opts.resource_options);
     desc.setProperty("usage", opts.usage);
 
@@ -75,7 +95,7 @@ pub fn init(
 
     // If we have data, we set it here.
     if (data) |d| {
-        assert(d.len == width * height * self.bpp);
+        assert(d.len == try byteLen(width, height, self.bpp));
         try self.replaceRegion(0, 0, width, height, d);
     }
 
@@ -96,22 +116,26 @@ pub fn replaceRegion(
     width: usize,
     height: usize,
     data: []const u8,
-) error{}!void {
+) Error!void {
     self.texture.msgSend(
         void,
         objc.sel("replaceRegion:mipmapLevel:withBytes:bytesPerRow:"),
         .{
             mtl.MTLRegion{
-                .origin = .{ .x = x, .y = y, .z = 0 },
+                .origin = .{
+                    .x = try objcSize(x),
+                    .y = try objcSize(y),
+                    .z = 0,
+                },
                 .size = .{
-                    .width = @intCast(width),
-                    .height = @intCast(height),
+                    .width = try objcSize(width),
+                    .height = try objcSize(height),
                     .depth = 1,
                 },
             },
             @as(c_ulong, 0),
             @as(*const anyopaque, data.ptr),
-            @as(c_ulong, self.bpp * width),
+            try rowByteLen(width, self.bpp),
         },
     );
 }
@@ -197,6 +221,28 @@ fn bppOf(pixel_format: mtl.MTLPixelFormat) usize {
         .rgba32uint,
         .rgba32sint,
         .rgba32float,
-        => 128,
+        => 16,
     };
+}
+
+test "metal texture byte length helpers" {
+    try std.testing.expectEqual(@as(usize, 24), try byteLen(3, 2, 4));
+    try std.testing.expectEqual(
+        @as(c_ulong, 12),
+        try rowByteLen(3, 4),
+    );
+    try std.testing.expectError(
+        error.TextureTooLarge,
+        byteLen(std.math.maxInt(usize), 2, 4),
+    );
+    try std.testing.expectError(
+        error.TextureTooLarge,
+        rowByteLen(std.math.maxInt(usize), 2),
+    );
+}
+
+test "metal texture bytes per pixel for 128-bit formats" {
+    try std.testing.expectEqual(@as(usize, 16), bppOf(.rgba32float));
+    try std.testing.expectEqual(@as(usize, 16), bppOf(.rgba32uint));
+    try std.testing.expectEqual(@as(usize, 16), bppOf(.rgba32sint));
 }

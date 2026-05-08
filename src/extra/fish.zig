@@ -161,7 +161,7 @@ fn getDescription(comptime help: []const u8) []const u8 {
                 out[len] = '.';
                 len += 1;
 
-                if (i + 1 >= help.len) break;
+                if (help.len - i <= 1) break;
                 const next = help[i + 1];
                 if (next == ' ' or next == '\n') break;
             },

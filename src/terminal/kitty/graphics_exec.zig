@@ -5,6 +5,7 @@ const Allocator = std.mem.Allocator;
 const Terminal = @import("../Terminal.zig");
 const command = @import("graphics_command.zig");
 const image = @import("graphics_image.zig");
+const sizepkg = @import("../size.zig");
 const Command = command.Command;
 const Response = command.Response;
 const LoadingImage = image.LoadingImage;
@@ -12,6 +13,11 @@ const Image = image.Image;
 const ImageStorage = @import("graphics_storage.zig").ImageStorage;
 
 const log = std.log.scoped(.kitty_gfx);
+
+fn cursorColumnAfterPlacement(pin_x: sizepkg.CellCountInt, cols: u32) usize {
+    const zero_based = @as(usize, pin_x) +| @as(usize, cols);
+    return zero_based +| 1;
+}
 
 /// Execute a Kitty graphics command against the given terminal. This
 /// will never fail, but the response may indicate an error and the
@@ -275,7 +281,7 @@ fn display(
 
                 terminal.setCursorPos(
                     terminal.screens.active.cursor.y,
-                    pin.x + size.cols + 1,
+                    cursorColumnAfterPlacement(pin.x, size.cols),
                 );
             },
         },
@@ -392,6 +398,23 @@ fn encodeError(r: *Response, err: EncodeableError) void {
         error.DimensionsRequired => r.message = "EINVAL: dimensions required",
         error.DimensionsTooLarge => r.message = "EINVAL: dimensions too large",
     }
+}
+
+test "kittygfx cursor column after placement saturates" {
+    const testing = std.testing;
+    const max_cell = std.math.maxInt(sizepkg.CellCountInt);
+
+    try testing.expectEqual(@as(usize, 1), cursorColumnAfterPlacement(0, 0));
+    try testing.expectEqual(
+        @as(usize, max_cell) + 2,
+        cursorColumnAfterPlacement(max_cell, 1),
+    );
+    const saturated_expected =
+        (@as(usize, max_cell) +| @as(usize, std.math.maxInt(u32))) +| 1;
+    try testing.expectEqual(
+        saturated_expected,
+        cursorColumnAfterPlacement(max_cell, std.math.maxInt(u32)),
+    );
 }
 
 test "kittygfx more chunks with q=1" {

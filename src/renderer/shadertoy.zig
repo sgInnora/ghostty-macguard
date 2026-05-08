@@ -151,6 +151,11 @@ pub fn glslFromShader(writer: *std.Io.Writer, src: []const u8) !void {
     try writer.writeAll(src);
 }
 
+fn spirvByteLen(words: usize) !usize {
+    return std.math.mul(usize, words, @sizeOf(u32)) catch
+        error.SpirvTooLarge;
+}
+
 /// Convert a GLSL shader into SPIR-V assembly.
 pub fn spirvFromGlsl(
     writer: *std.Io.Writer,
@@ -203,7 +208,7 @@ pub fn spirvFromGlsl(
     const size = program.spirvGetSize();
     const ptr = try program.spirvGetPtr();
     const ptr_u8: [*]u8 = @ptrCast(ptr);
-    const slice_u8: []u8 = ptr_u8[0 .. size * 4];
+    const slice_u8: []u8 = ptr_u8[0..try spirvByteLen(size)];
     try writer.writeAll(slice_u8);
 }
 
@@ -350,6 +355,17 @@ fn testGlslZ(alloc: Allocator, src: []const u8) ![:0]const u8 {
     defer buf.deinit();
     try glslFromShader(&buf.writer, src);
     return try buf.toOwnedSliceSentinel(0);
+}
+
+test "spirv byte length checks overflow" {
+    const testing = std.testing;
+
+    try testing.expectEqual(@as(usize, 0), try spirvByteLen(0));
+    try testing.expectEqual(@as(usize, 8), try spirvByteLen(2));
+    try testing.expectError(
+        error.SpirvTooLarge,
+        spirvByteLen(std.math.maxInt(usize)),
+    );
 }
 
 test "spirv" {

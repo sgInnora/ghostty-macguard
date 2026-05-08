@@ -55,7 +55,7 @@ fn genConfigField(
     for (tokens, 0..) |token, i| {
         // We only care about identifiers that are preceded by doc comments.
         if (token != .identifier) continue;
-        if (tokens[i - 1] != .doc_comment) continue;
+        if (i == 0 or tokens[i - 1] != .doc_comment) continue;
 
         // Identifier may have @"" so we strip that.
         const name = ast.tokenSlice(@intCast(i));

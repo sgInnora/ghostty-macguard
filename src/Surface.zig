@@ -40,6 +40,123 @@ const ProcessInfo = @import("pty.zig").ProcessInfo;
 
 const log = std.log.scoped(.surface);
 
+const Dpi = struct {
+    x: u16,
+    y: u16,
+};
+
+fn dpiFromContentScale(content_scale: apprt.ContentScale) Dpi {
+    return .{
+        .x = dpiFromContentScaleAxis(content_scale.x),
+        .y = dpiFromContentScaleAxis(content_scale.y),
+    };
+}
+
+fn dpiFromContentScaleAxis(scale: f32) u16 {
+    const default_dpi: u16 = font.face.default_dpi;
+    if (!std.math.isFinite(scale) or scale <= 0) return default_dpi;
+
+    const dpi = scale * @as(f32, @floatFromInt(default_dpi));
+    if (!std.math.isFinite(dpi) or dpi <= 0) return default_dpi;
+
+    const max_dpi: f32 = @floatFromInt(std.math.maxInt(u16));
+    return @intFromFloat(@min(@floor(dpi), max_dpi));
+}
+
+fn contentScaleForGeometry(content_scale: apprt.ContentScale) apprt.ContentScale {
+    return .{
+        .x = contentScaleAxisForGeometry(content_scale.x),
+        .y = contentScaleAxisForGeometry(content_scale.y),
+    };
+}
+
+fn contentScaleAxisForGeometry(scale: f32) f32 {
+    if (!std.math.isFinite(scale) or scale <= 0) return 1;
+    return scale;
+}
+
+fn unscaledDimensionWithPadding(pixels: u32, scale: f32, padding_a: u32, padding_b: u32) u32 {
+    const safe_scale: f64 = @floatCast(contentScaleAxisForGeometry(scale));
+    const value = @ceil(@as(f64, @floatFromInt(pixels)) / safe_scale);
+    const max_unpadded = std.math.maxInt(u32) -| padding_a -| padding_b;
+    const clamped = @min(value, @as(f64, @floatFromInt(max_unpadded)));
+    const unpadded: u32 = @intFromFloat(clamped);
+    return unpadded +| padding_a +| padding_b;
+}
+
+fn cellPixelsForCells(cell_size: u32, cells: u32) u32 {
+    return cell_size *| cells;
+}
+
+fn scaledPaddingAxis(value: u32, dpi: f32) u32 {
+    if (value == 0) return 0;
+
+    const safe_dpi: f64 = dpi: {
+        if (!std.math.isFinite(dpi) or dpi <= 0) {
+            break :dpi @floatFromInt(font.face.default_dpi);
+        }
+
+        break :dpi @floatCast(dpi);
+    };
+    const scaled = @floor(@as(f64, @floatFromInt(value)) * safe_dpi / 72.0);
+    if (!std.math.isFinite(scaled) or scaled <= 0) return 0;
+
+    const max: f64 = @floatFromInt(std.math.maxInt(u32));
+    return @intFromFloat(@min(scaled, max));
+}
+
+fn gridPixelOffset(index: u32, cell_size: u32) f64 {
+    return @as(f64, @floatFromInt(index)) *
+        @as(f64, @floatFromInt(cell_size));
+}
+
+fn gridPixelOffsetWithPadding(index: u32, cell_size: u32, padding: u32) f64 {
+    return gridPixelOffset(index, cell_size) +
+        @as(f64, @floatFromInt(padding));
+}
+
+fn gridPixelSpan(cells: usize, cell_size: u32) f64 {
+    return @as(f64, @floatFromInt(cells)) *
+        @as(f64, @floatFromInt(cell_size));
+}
+
+test "unscaledDimensionWithPadding clamps without u32 conversion overflow" {
+    const testing = std.testing;
+    const max = std.math.maxInt(u32);
+
+    try testing.expectEqual(max, unscaledDimensionWithPadding(max, 1, 0, 0));
+    try testing.expectEqual(max, unscaledDimensionWithPadding(max, 0.001, 0, 0));
+    try testing.expectEqual(max, unscaledDimensionWithPadding(max, 1, max, max));
+}
+
+test "cellPixelsForCells saturates u32 multiplication" {
+    const testing = std.testing;
+    const max = std.math.maxInt(u32);
+
+    try testing.expectEqual(@as(u32, 40), cellPixelsForCells(10, 4));
+    try testing.expectEqual(max, cellPixelsForCells(max, min_window_width_cells));
+}
+
+test "scaledPaddingAxis clamps oversized dpi scaling" {
+    const testing = std.testing;
+    const max = std.math.maxInt(u32);
+
+    try testing.expectEqual(@as(u32, 2), scaledPaddingAxis(2, 72));
+    try testing.expectEqual(max, scaledPaddingAxis(max, @floatFromInt(std.math.maxInt(u16))));
+    try testing.expectEqual(@as(u32, 2), scaledPaddingAxis(2, std.math.nan(f32)));
+}
+
+test "grid pixel helpers avoid integer multiplication overflow" {
+    const testing = std.testing;
+    const max = std.math.maxInt(u32);
+
+    try testing.expectEqual(@as(f64, 40), gridPixelOffset(4, 10));
+    try testing.expect(gridPixelOffset(std.math.maxInt(u16), max) >
+        @as(f64, @floatFromInt(max)));
+    try testing.expect(gridPixelSpan(std.math.maxInt(usize), max) >
+        @as(f64, @floatFromInt(max)));
+}
+
 // The renderer implementation to use.
 const Renderer = rendererpkg.Renderer;
 
@@ -437,28 +554,11 @@ const DerivedConfig = struct {
     }
 
     fn scaledPadding(self: *const DerivedConfig, x_dpi: f32, y_dpi: f32) rendererpkg.Padding {
-        const padding_top: u32 = padding_top: {
-            const padding_top: f32 = @floatFromInt(self.window_padding_top);
-            break :padding_top @intFromFloat(@floor(padding_top * y_dpi / 72));
-        };
-        const padding_bottom: u32 = padding_bottom: {
-            const padding_bottom: f32 = @floatFromInt(self.window_padding_bottom);
-            break :padding_bottom @intFromFloat(@floor(padding_bottom * y_dpi / 72));
-        };
-        const padding_left: u32 = padding_left: {
-            const padding_left: f32 = @floatFromInt(self.window_padding_left);
-            break :padding_left @intFromFloat(@floor(padding_left * x_dpi / 72));
-        };
-        const padding_right: u32 = padding_right: {
-            const padding_right: f32 = @floatFromInt(self.window_padding_right);
-            break :padding_right @intFromFloat(@floor(padding_right * x_dpi / 72));
-        };
-
         return .{
-            .top = padding_top,
-            .bottom = padding_bottom,
-            .left = padding_left,
-            .right = padding_right,
+            .top = scaledPaddingAxis(self.window_padding_top, y_dpi),
+            .bottom = scaledPaddingAxis(self.window_padding_bottom, y_dpi),
+            .left = scaledPaddingAxis(self.window_padding_left, x_dpi),
+            .right = scaledPaddingAxis(self.window_padding_right, x_dpi),
         };
     }
 };
@@ -504,20 +604,19 @@ pub fn init(
     // Determine our DPI configurations so we can properly configure
     // font points to pixels and handle other high-DPI scaling factors.
     const content_scale = try rt_surface.getContentScale();
-    const x_dpi = content_scale.x * font.face.default_dpi;
-    const y_dpi = content_scale.y * font.face.default_dpi;
+    const dpi = dpiFromContentScale(content_scale);
     log.debug("xscale={} yscale={} xdpi={} ydpi={}", .{
         content_scale.x,
         content_scale.y,
-        x_dpi,
-        y_dpi,
+        dpi.x,
+        dpi.y,
     });
 
     // The font size we desire along with the DPI determined for the surface
     const font_size: font.face.DesiredSize = .{
         .points = config.@"font-size",
-        .xdpi = @intFromFloat(x_dpi),
-        .ydpi = @intFromFloat(y_dpi),
+        .xdpi = dpi.x,
+        .ydpi = dpi.y,
     };
 
     // Setup our font group. This will reuse an existing font group if
@@ -543,8 +642,8 @@ pub fn init(
         };
 
         const explicit: rendererpkg.Padding = derived_config.scaledPadding(
-            x_dpi,
-            y_dpi,
+            @floatFromInt(dpi.x),
+            @floatFromInt(dpi.y),
         );
         if (derived_config.window_padding_balance != .false) {
             size.balancePadding(explicit, derived_config.window_padding_balance);
@@ -701,8 +800,8 @@ pub fn init(
         .{ .surface = self },
         .size_limit,
         .{
-            .min_width = size.cell.width * min_window_width_cells,
-            .min_height = size.cell.height * min_window_height_cells,
+            .min_width = cellPixelsForCells(size.cell.width, min_window_width_cells),
+            .min_height = cellPixelsForCells(size.cell.height, min_window_height_cells),
             // No max:
             .max_width = 0,
             .max_height = 0,
@@ -1832,29 +1931,37 @@ fn recomputeInitialSize(
     if (self.config.window_height <= 0 or
         self.config.window_width <= 0) return;
 
-    const scale = self.rt_surface.getContentScale() catch
-        return error.ContentScaleUnavailable;
-    const height = @max(
-        self.config.window_height,
-        min_window_height_cells,
-    ) * self.size.cell.height;
-    const width = @max(
-        self.config.window_width,
-        min_window_width_cells,
-    ) * self.size.cell.width;
-    const width_f32: f32 = @floatFromInt(width);
-    const height_f32: f32 = @floatFromInt(height);
-
+    const scale = contentScaleForGeometry(
+        self.rt_surface.getContentScale() catch return error.ContentScaleUnavailable,
+    );
+    const height = cellPixelsForCells(
+        self.size.cell.height,
+        @max(
+            self.config.window_height,
+            min_window_height_cells,
+        ),
+    );
+    const width = cellPixelsForCells(
+        self.size.cell.width,
+        @max(
+            self.config.window_width,
+            min_window_width_cells,
+        ),
+    );
     // The final values are affected by content scale and we need to
     // account for the padding so we get the exact correct grid size.
-    const final_width: u32 =
-        @as(u32, @intFromFloat(@ceil(width_f32 / scale.x))) +
-        self.size.padding.left +
-        self.size.padding.right;
-    const final_height: u32 =
-        @as(u32, @intFromFloat(@ceil(height_f32 / scale.y))) +
-        self.size.padding.top +
-        self.size.padding.bottom;
+    const final_width = unscaledDimensionWithPadding(
+        width,
+        scale.x,
+        self.size.padding.left,
+        self.size.padding.right,
+    );
+    const final_height = unscaledDimensionWithPadding(
+        height,
+        scale.y,
+        self.size.padding.top,
+        self.size.padding.bottom,
+    );
 
     _ = self.rt_app.performAction(
         .{ .surface = self },
@@ -1984,10 +2091,12 @@ pub fn dumpTextLocked(
         const br_coord = br_pt.coord();
 
         // Our sizes are all scaled so we need to send the unscaled values back.
-        const content_scale = self.rt_surface.getContentScale() catch .{ .x = 1, .y = 1 };
+        const content_scale = contentScaleForGeometry(
+            self.rt_surface.getContentScale() catch .{ .x = 1, .y = 1 },
+        );
         const x: f64 = x: {
             // Simple x * cell width gives the left
-            var x: f64 = @floatFromInt(tl_coord.x * self.size.cell.width);
+            var x = gridPixelOffset(tl_coord.x, self.size.cell.width);
 
             // Add padding
             x += @floatFromInt(self.size.padding.left);
@@ -1999,7 +2108,7 @@ pub fn dumpTextLocked(
         };
         const y: f64 = y: {
             // Simple y * cell height gives the top
-            var y: f64 = @floatFromInt(tl_coord.y * self.size.cell.height);
+            var y = gridPixelOffset(tl_coord.y, self.size.cell.height);
 
             // We want the text baseline
             y += @floatFromInt(self.size.cell.height);
@@ -2015,14 +2124,15 @@ pub fn dumpTextLocked(
         };
 
         // Utilize viewport sizing to convert to offsets
-        const start = tl_coord.y * self.io.terminal.screens.active.pages.cols + tl_coord.x;
-        const end = br_coord.y * self.io.terminal.screens.active.pages.cols + br_coord.x;
+        const cols: u32 = self.io.terminal.screens.active.pages.cols;
+        const start = @as(u32, tl_coord.y) * cols + @as(u32, tl_coord.x);
+        const end = @as(u32, br_coord.y) * cols + @as(u32, br_coord.x);
 
         break :viewport .{
             .tl_px_x = x,
             .tl_px_y = y,
             .offset_start = start,
-            .offset_len = end - start,
+            .offset_len = end -| start,
         };
     };
 
@@ -2098,11 +2208,17 @@ pub fn imePoint(self: *const Surface) apprt.IMEPos {
     // in the visible portion of the screen.
 
     // Our sizes are all scaled so we need to send the unscaled values back.
-    const content_scale = self.rt_surface.getContentScale() catch .{ .x = 1, .y = 1 };
+    const content_scale = contentScaleForGeometry(
+        self.rt_surface.getContentScale() catch .{ .x = 1, .y = 1 },
+    );
 
     const x: f64 = x: {
         // Simple x * cell width gives the top-left corner, then add padding offset
-        var x: f64 = @floatFromInt(cursor.x * self.size.cell.width + self.size.padding.left);
+        var x = gridPixelOffsetWithPadding(
+            cursor.x,
+            self.size.cell.width,
+            self.size.padding.left,
+        );
 
         // We want the midpoint
         x += @as(f64, @floatFromInt(self.size.cell.width)) / 2;
@@ -2115,7 +2231,11 @@ pub fn imePoint(self: *const Surface) apprt.IMEPos {
 
     const y: f64 = y: {
         // Simple y * cell height gives the top-left corner, then add padding offset
-        var y: f64 = @floatFromInt(cursor.y * self.size.cell.height + self.size.padding.top);
+        var y = gridPixelOffsetWithPadding(
+            cursor.y,
+            self.size.cell.height,
+            self.size.padding.top,
+        );
 
         // We want the bottom
         y += @floatFromInt(self.size.cell.height);
@@ -2134,14 +2254,14 @@ pub fn imePoint(self: *const Surface) apprt.IMEPos {
         break :height height;
     };
     const width: f64 = width: {
-        var width: f64 = @floatFromInt(preedit_width * self.size.cell.width);
+        var width = gridPixelSpan(preedit_width, self.size.cell.width);
 
         // Our max width is the remaining screen width after the cursor.
         // We don't have to deal with wrapping because the preedit doesn't
         // wrap right now.
         const screen_width: f64 = @floatFromInt(self.size.terminal().width);
-        const x_offset: f64 = @floatFromInt((cursor.x + 1) * self.size.cell.width);
-        const max = screen_width - x_offset;
+        const x_offset = gridPixelOffset(@as(u32, cursor.x) + 1, self.size.cell.width);
+        const max = @max(@as(f64, 0), screen_width - x_offset);
         width = @min(width, max);
 
         // Note: we don't apply content scale here because it looks like
@@ -2398,10 +2518,16 @@ fn setCellSize(self: *Surface, size: rendererpkg.CellSize) !void {
 ///
 /// This can only be called from the main thread.
 pub fn setFontSize(self: *Surface, size: font.face.DesiredSize) !void {
-    log.debug("set font size size={}", .{size.points});
+    var font_size = size;
+    font_size.points = if (std.math.isFinite(font_size.points) and font_size.points > 0)
+        std.math.clamp(font_size.points, 1.0, 255.0)
+    else
+        1.0;
+
+    log.debug("set font size size={}", .{font_size.points});
 
     // Update our font size so future changes work
-    self.font_size = size;
+    self.font_size = font_size;
 
     // We need to build up a new font stack for this font size.
     const font_grid_key, const font_grid = try self.app.font_grid_set.ref(
@@ -2486,10 +2612,12 @@ fn resize(self: *Surface, size: rendererpkg.ScreenSize) !void {
 /// Recalculate the balanced padding if needed.
 fn balancePaddingIfNeeded(self: *Surface) void {
     if (self.config.window_padding_balance == .false) return;
-    const content_scale = try self.rt_surface.getContentScale();
-    const x_dpi = content_scale.x * font.face.default_dpi;
-    const y_dpi = content_scale.y * font.face.default_dpi;
-    self.size.balancePadding(self.config.scaledPadding(x_dpi, y_dpi), self.config.window_padding_balance);
+    const content_scale = self.rt_surface.getContentScale() catch .{ .x = 1, .y = 1 };
+    const dpi = dpiFromContentScale(content_scale);
+    self.size.balancePadding(
+        self.config.scaledPadding(@floatFromInt(dpi.x), @floatFromInt(dpi.y)),
+        self.config.window_padding_balance,
+    );
 }
 
 /// Called to set the preedit state for character input. Preedit is used
@@ -3392,6 +3520,20 @@ const ScrollAmount = struct {
     }
 };
 
+fn scrollDeltaFromFloat(value: f64) isize {
+    if (!std.math.isFinite(value)) return 0;
+
+    const max_delta: isize = std.math.maxInt(i16);
+    const max: f64 = @floatFromInt(max_delta);
+    if (value >= max) return max_delta;
+
+    const min_delta = -max_delta;
+    const min: f64 = @floatFromInt(min_delta);
+    if (value <= min) return min_delta;
+
+    return @intFromFloat(value);
+}
+
 /// Mouse scroll event. Negative is down, left. Positive is up, right.
 ///
 /// "Natural scrolling" is a macOS term for inverting the scroll direction.
@@ -3412,9 +3554,17 @@ pub fn scrollCallback(
     // Always show the mouse again if it is hidden
     if (self.mouse.hidden) self.showMouse();
 
-    const y: ScrollAmount = if (yoff == 0) .{} else y: {
+    const xoff_safe = if (std.math.isFinite(xoff)) xoff else 0;
+    const yoff_safe = if (std.math.isFinite(yoff)) yoff else 0;
+
+    const y: ScrollAmount = if (yoff_safe == 0) .{} else y: {
+        if (!std.math.isFinite(self.mouse.pending_scroll_y)) {
+            self.mouse.pending_scroll_y = 0;
+        }
+
         // We use cell_size to determine if we have accumulated enough to trigger a scroll
         const cell_size: f64 = @floatFromInt(self.size.cell.height);
+        if (cell_size <= 0) break :y .{};
 
         // If we have precision scroll, yoff is the number of pixels to scroll. In non-precision
         // scroll, yoff is the number of wheel ticks. Some mice are capable of reporting fractional
@@ -3422,7 +3572,7 @@ pub fn scrollCallback(
         // scroll events to pixels by multiplying the wheel tick value and the cell size. This means
         // that a wheel tick of 1 results in single scroll event.
         const yoff_adjusted: f64 = if (scroll_mods.precision)
-            yoff * self.config.mouse_scroll_multiplier.precision
+            yoff_safe * self.config.mouse_scroll_multiplier.precision
         else yoff_adjusted: {
             if (comptime builtin.target.os.tag.isDarwin()) {
                 // Round out the yoff to an absolute minimum of 1. macos tries to
@@ -3432,16 +3582,20 @@ pub fn scrollCallback(
                 // magnitude of 0.1 which would normally require a few clicks
                 // before we register an actual scroll event (depending on cell
                 // height and the mouse_scroll_multiplier setting).
-                const yoff_max: f64 = if (yoff > 0)
-                    @max(yoff, 1)
+                const yoff_max: f64 = if (yoff_safe > 0)
+                    @max(yoff_safe, 1)
                 else
-                    @min(yoff, -1);
+                    @min(yoff_safe, -1);
 
                 break :yoff_adjusted yoff_max * cell_size * self.config.mouse_scroll_multiplier.discrete;
             } else {
-                break :yoff_adjusted yoff * cell_size * self.config.mouse_scroll_multiplier.discrete;
+                break :yoff_adjusted yoff_safe * cell_size * self.config.mouse_scroll_multiplier.discrete;
             }
         };
+        if (!std.math.isFinite(yoff_adjusted)) {
+            self.mouse.pending_scroll_y = 0;
+            break :y .{};
+        }
 
         // Add our previously saved pending amount to the offset to get the
         // new offset value. The signs of the pending and yoff should match
@@ -3449,6 +3603,10 @@ pub fn scrollCallback(
         // this because in theory a user could scroll in the opposite
         // direction and undo a pending scroll.
         const poff: f64 = self.mouse.pending_scroll_y + yoff_adjusted;
+        if (!std.math.isFinite(poff)) {
+            self.mouse.pending_scroll_y = 0;
+            break :y .{};
+        }
 
         // If the new offset is less than a single unit of scroll, we save
         // the new pending value and do not scroll yet.
@@ -3463,21 +3621,30 @@ pub fn scrollCallback(
         self.mouse.pending_scroll_y = poff - (amount * cell_size);
 
         // Round towards zero.
-        const delta: isize = @intFromFloat(@trunc(amount));
+        const delta = scrollDeltaFromFloat(@trunc(amount));
         assert(@abs(delta) >= 1);
 
         break :y .{ .delta = delta };
     };
 
     // For detailed comments see the y calculation above.
-    const x: ScrollAmount = if (xoff == 0) .{} else x: {
+    const x: ScrollAmount = if (xoff_safe == 0) .{} else x: {
+        if (!std.math.isFinite(self.mouse.pending_scroll_x)) {
+            self.mouse.pending_scroll_x = 0;
+        }
+
         if (!scroll_mods.precision) {
-            const x_delta_isize: isize = @intFromFloat(@round(xoff));
+            const x_delta_isize = scrollDeltaFromFloat(@round(xoff_safe));
             break :x .{ .delta = x_delta_isize };
         }
 
-        const poff: f64 = self.mouse.pending_scroll_x + xoff;
+        const poff: f64 = self.mouse.pending_scroll_x + xoff_safe;
         const cell_size: f64 = @floatFromInt(self.size.cell.width);
+        if (cell_size <= 0) break :x .{};
+        if (!std.math.isFinite(poff)) {
+            self.mouse.pending_scroll_x = 0;
+            break :x .{};
+        }
         if (@abs(poff) < cell_size) {
             self.mouse.pending_scroll_x = poff;
             break :x .{};
@@ -3486,7 +3653,7 @@ pub fn scrollCallback(
         const amount = poff / cell_size;
         assert(@abs(amount) >= 1);
         self.mouse.pending_scroll_x = poff - (amount * cell_size);
-        const delta: isize = @intFromFloat(@trunc(amount));
+        const delta = scrollDeltaFromFloat(@trunc(amount));
         assert(@abs(delta) >= 1);
         break :x .{ .delta = delta };
     };
@@ -3584,14 +3751,13 @@ pub fn contentScaleCallback(self: *Surface, content_scale: apprt.ContentScale) !
     defer crash.sentry.thread_state = null;
 
     // Calculate the new DPI
-    const x_dpi = content_scale.x * font.face.default_dpi;
-    const y_dpi = content_scale.y * font.face.default_dpi;
+    const dpi = dpiFromContentScale(content_scale);
 
     // Update our font size which is dependent on the DPI
     const size = size: {
         var size = self.font_size;
-        size.xdpi = @intFromFloat(x_dpi);
-        size.ydpi = @intFromFloat(y_dpi);
+        size.xdpi = dpi.x;
+        size.ydpi = dpi.y;
         break :size size;
     };
 
@@ -3605,7 +3771,10 @@ pub fn contentScaleCallback(self: *Surface, content_scale: apprt.ContentScale) !
     // Update our padding which is dependent on DPI. We only do this for
     // unbalanced padding since balanced padding is not dependent on DPI.
     if (self.config.window_padding_balance == .false) {
-        self.size.padding = self.config.scaledPadding(x_dpi, y_dpi);
+        self.size.padding = self.config.scaledPadding(
+            @floatFromInt(dpi.x),
+            @floatFromInt(dpi.y),
+        );
     }
 
     // Force a resize event because the change in padding will affect
@@ -4215,10 +4384,12 @@ fn maybePromptClick(self: *Surface) !bool {
             // For the event, we always send a left-click press event.
             // This matches what Kitty sends.
             var data: termio.Message.WriteReq.Small.Array = undefined;
+            const click_x: u32 = @as(u32, pos_vp.x) + 1;
+            const click_y: u32 = @as(u32, pos_vp.y) + 1;
             const resp = try std.fmt.bufPrint(
                 &data,
                 "\x1B[<0;{d};{d}M",
-                .{ pos_vp.x + 1, pos_vp.y + 1 },
+                .{ click_x, click_y },
             );
 
             // Not that noisy since this only happens on prompt clicks.
@@ -4765,11 +4936,18 @@ fn dragLeftClickSingle(
     try self.io.terminal.screens.active.select(mouseSelection(
         self.mouse.left_click_pin.?.*,
         drag_pin,
-        @intFromFloat(@max(0.0, self.mouse.left_click_xpos)),
-        @intFromFloat(@max(0.0, drag_x)),
+        mousePixelXFromFloat(self.mouse.left_click_xpos),
+        mousePixelXFromFloat(drag_x),
         self.mouse.mods,
         self.size,
     ));
+}
+
+fn mousePixelXFromFloat(value: f64) u32 {
+    if (!std.math.isFinite(value) or value <= 0) return 0;
+
+    const max: f64 = @floatFromInt(std.math.maxInt(u32));
+    return @intFromFloat(@min(@floor(value), max));
 }
 
 /// Calculates the appropriate selection given pins and pixel x positions for
@@ -4803,6 +4981,8 @@ fn mouseSelection(
     // Rectangular selections are handled similarly, except that
     // entire columns are considered rather than individual cells.
 
+    if (size.cell.width == 0) return null;
+
     // We only include cells in the selection if the threshold point lies
     // between the start and end points of the selection. A threshold of
     // 60% of the cell width was chosen empirically because it felt good.
@@ -4811,7 +4991,7 @@ fn mouseSelection(
     ));
 
     // We use this to clamp the pixel positions below.
-    const max_x = size.grid().columns * size.cell.width - 1;
+    const max_x = cellPixelsForCells(size.cell.width, size.grid().columns) -| 1;
 
     // We need to know how far across in the cell the drag pos is, so
     // we subtract the padding and then take it modulo the cell width.
@@ -5445,8 +5625,9 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool 
         },
 
         .scroll_page_fractional => |fraction| {
-            const rows: f32 = @floatFromInt(self.size.grid().rows);
-            const delta: isize = @intFromFloat(@trunc(fraction * rows));
+            const rows: f64 = @floatFromInt(self.size.grid().rows);
+            const fraction_f64: f64 = @floatCast(fraction);
+            const delta = scrollDeltaFromFloat(@trunc(fraction_f64 * rows));
             self.queueIo(.{
                 .scroll_viewport = .{ .delta = delta },
             }, .unlocked);

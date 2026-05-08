@@ -49,6 +49,17 @@ const RowCellsWrapper = struct {
     palette: *const colorpkg.Palette,
 };
 
+fn nextCellCountIndex(current: ?size.CellCountInt, len: usize) ?size.CellCountInt {
+    const next = if (current) |idx| @as(usize, idx) + 1 else 0;
+    if (next >= len) return null;
+    return std.math.cast(size.CellCountInt, next);
+}
+
+fn graphemeLen(extra_len: usize) ?u32 {
+    const total = std.math.add(usize, 1, extra_len) catch return null;
+    return std.math.cast(u32, total);
+}
+
 /// C: GhosttyRenderState
 pub const RenderState = ?*RenderStateWrapper;
 
@@ -396,8 +407,7 @@ pub fn row_iterator_free(iterator_: RowIterator) callconv(lib.calling_conv) void
 
 pub fn row_iterator_next(iterator_: RowIterator) callconv(lib.calling_conv) bool {
     const it = iterator_ orelse return false;
-    const next_y: size.CellCountInt = if (it.y) |y| y + 1 else 0;
-    if (next_y >= it.raws.len) return false;
+    const next_y = nextCellCountIndex(it.y, it.raws.len) orelse return false;
     it.y = next_y;
     return true;
 }
@@ -425,8 +435,7 @@ pub fn row_cells_new(
 
 pub fn row_cells_next(cells_: RowCells) callconv(lib.calling_conv) bool {
     const cells = cells_ orelse return false;
-    const next_x: size.CellCountInt = if (cells.x) |x| x + 1 else 0;
-    if (next_x >= cells.raws.len) return false;
+    const next_x = nextCellCountIndex(cells.x, cells.raws.len) orelse return false;
     cells.x = next_x;
     return true;
 }
@@ -531,7 +540,7 @@ fn rowCellsGetTyped(
                 return .success;
             }
             const extra = if (cell.hasGrapheme()) cells.graphemes[x] else &[_]u21{};
-            out.* = @intCast(1 + extra.len);
+            out.* = graphemeLen(extra.len) orelse return .invalid_value;
         },
         .graphemes_buf => {
             if (!cell.hasText()) return .success;
@@ -1074,6 +1083,26 @@ test "render: row iterator next" {
 
     try testing.expect(!row_iterator_next(iterator));
     try testing.expectEqual(@as(?size.CellCountInt, rows - 1), iterator.?.y);
+}
+
+test "render: iterator index helpers check bounds" {
+    const max_cell = std.math.maxInt(size.CellCountInt);
+
+    try testing.expectEqual(
+        @as(?size.CellCountInt, 0),
+        nextCellCountIndex(null, 1),
+    );
+    try testing.expectEqual(
+        @as(?size.CellCountInt, 1),
+        nextCellCountIndex(0, 2),
+    );
+    try testing.expectEqual(
+        @as(?size.CellCountInt, null),
+        nextCellCountIndex(max_cell, @as(usize, max_cell) + 2),
+    );
+
+    try testing.expectEqual(@as(?u32, 1), graphemeLen(0));
+    try testing.expectEqual(@as(?u32, null), graphemeLen(std.math.maxInt(usize)));
 }
 
 test "render: update" {

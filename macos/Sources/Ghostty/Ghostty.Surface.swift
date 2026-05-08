@@ -12,6 +12,11 @@ extension Ghostty {
     final class Surface: Sendable {
         private let surface: ghostty_surface_t
 
+        private static func cStringPayloadLength(_ len: Int) -> UInt? {
+            guard len > 0 else { return nil }
+            return UInt(exactly: len - 1)
+        }
+
         /// Read the underlying C value for this surface. This is unsafe because the value will be
         /// freed when the Surface class is deinitialized.
         var unsafeCValue: ghostty_surface_t {
@@ -40,11 +45,10 @@ extension Ghostty {
         @MainActor
         func sendText(_ text: String) {
             let len = text.utf8CString.count
-            if len == 0 { return }
+            guard let byteLen = Self.cStringPayloadLength(len) else { return }
 
             text.withCString { ptr in
-                // len includes the null terminator so we do len - 1
-                ghostty_surface_text(surface, ptr, UInt(len - 1))
+                ghostty_surface_text(surface, ptr, byteLen)
             }
         }
 
@@ -132,6 +136,7 @@ extension Ghostty {
         /// - Parameter event: The mouse position event to send to the terminal
         @MainActor
         func sendMousePos(_ event: Input.MousePosEvent) {
+            guard event.x.isFinite, event.y.isFinite else { return }
             ghostty_surface_mouse_pos(
                 surface,
                 event.x,
@@ -148,6 +153,7 @@ extension Ghostty {
         /// - Parameter event: The mouse scroll event to send to the terminal
         @MainActor
         func sendMouseScroll(_ event: Input.MouseScrollEvent) {
+            guard event.x.isFinite, event.y.isFinite else { return }
             ghostty_surface_mouse_scroll(
                 surface,
                 event.x,
@@ -164,9 +170,9 @@ extension Ghostty {
         @MainActor
         func perform(action: String) -> Bool {
             let len = action.utf8CString.count
-            if len == 0 { return false }
+            guard let byteLen = Self.cStringPayloadLength(len) else { return false }
             return action.withCString { cString in
-                ghostty_surface_binding_action(surface, cString, UInt(len - 1))
+                ghostty_surface_binding_action(surface, cString, byteLen)
             }
         }
     }

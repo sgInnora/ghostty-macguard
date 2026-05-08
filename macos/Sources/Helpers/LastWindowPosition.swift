@@ -34,6 +34,7 @@ class LastWindowPosition {
 
         guard let values = UserDefaults.ghostty.array(forKey: positionKey) as? [Double],
               values.count >= 2 else { return false }
+        guard values[0].isFinite, values[1].isFinite else { return false }
 
         let lastPosition = CGPoint(x: values[0], y: values[1])
 
@@ -46,8 +47,9 @@ class LastWindowPosition {
         }
 
         if restoreSize, values.count >= 4 {
-            newFrame.size.width = min(values[2], visibleFrame.width)
-            newFrame.size.height = min(values[3], visibleFrame.height)
+            guard values[2].isFinite, values[3].isFinite else { return false }
+            newFrame.size.width = max(1, min(values[2], visibleFrame.width))
+            newFrame.size.height = max(1, min(values[3], visibleFrame.height))
         }
 
         // If the new frame is not constrained to the visible screen,

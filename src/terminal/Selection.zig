@@ -8,7 +8,17 @@ const page = @import("page.zig");
 const point = @import("point.zig");
 const PageList = @import("PageList.zig");
 const Screen = @import("Screen.zig");
+const size = @import("size.zig");
 const Pin = PageList.Pin;
+
+fn cellCountFromUsize(value: usize) size.CellCountInt {
+    return std.math.cast(size.CellCountInt, value) orelse
+        std.math.maxInt(size.CellCountInt);
+}
+
+fn cellIndexBefore(value: usize) size.CellCountInt {
+    return cellCountFromUsize(value -| 1);
+}
 
 // NOTE(mitchellh): I'm not very happy with how this is implemented, because
 // the ordering operations which are used frequently require using
@@ -349,7 +359,7 @@ pub fn containedRowCached(
             tl_pin,
             end: {
                 var copy: Pin = pin;
-                copy.x = s.pages.cols - 1;
+                copy.x = cellIndexBefore(@as(usize, s.pages.cols));
                 break :end copy;
             },
             false,
@@ -381,7 +391,7 @@ pub fn containedRowCached(
         },
         end: {
             var copy: Pin = pin;
-            copy.x = s.pages.cols - 1;
+            copy.x = cellIndexBefore(@as(usize, s.pages.cols));
             break :end copy;
         },
         false,
@@ -491,7 +501,7 @@ pub fn adjust(
                 const cells = next.node.data.getCells(rac.row);
                 if (page.Cell.hasTextAny(cells)) {
                     end_pin.* = next;
-                    end_pin.x = @intCast(cells.len - 1);
+                    end_pin.x = cellIndexBefore(cells.len);
                     break;
                 }
             }
@@ -499,8 +509,18 @@ pub fn adjust(
 
         .beginning_of_line => end_pin.x = 0,
 
-        .end_of_line => end_pin.x = end_pin.node.data.size.cols - 1,
+        .end_of_line => end_pin.x = cellIndexBefore(@as(
+            usize,
+            end_pin.node.data.size.cols,
+        )),
     }
+}
+
+test "Selection: cellIndexBefore saturates" {
+    const testing = std.testing;
+
+    try testing.expectEqual(@as(size.CellCountInt, 0), cellIndexBefore(0));
+    try testing.expectEqual(@as(size.CellCountInt, 4), cellIndexBefore(5));
 }
 
 test "Selection: adjust right" {

@@ -29,6 +29,7 @@ struct QuickTerminalSize {
             case GHOSTTY_QUICK_TERMINAL_SIZE_NONE:
                 return nil
             case GHOSTTY_QUICK_TERMINAL_SIZE_PERCENTAGE:
+                guard cStruct.value.percentage.isFinite else { return nil }
                 self = .percentage(cStruct.value.percentage)
             case GHOSTTY_QUICK_TERMINAL_SIZE_PIXELS:
                 self = .pixels(cStruct.value.pixels)
@@ -38,10 +39,16 @@ struct QuickTerminalSize {
             }
         }
 
-        func toPixels(parentDimension: CGFloat) -> CGFloat {
+        func toPixels(parentDimension: CGFloat) -> CGFloat? {
+            guard parentDimension.isFinite else { return nil }
+
             switch self {
             case .percentage(let value):
-                return parentDimension * CGFloat(value) / 100.0
+                let percentage = CGFloat(value)
+                guard percentage.isFinite else { return nil }
+                let pixels = parentDimension * percentage / 100.0
+                return pixels.isFinite ? pixels : nil
+
             case .pixels(let value):
                 return CGFloat(value)
             }

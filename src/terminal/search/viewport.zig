@@ -134,18 +134,21 @@ pub const ViewportSearch = struct {
         // Add enough overlap to cover needle.len - 1 bytes (if it
         // exists) so we can cover the overlap. We only do this for the
         // soft-wrapped prior pages.
+        const overlap_len = self.window.overlapLen();
         var node_ = fingerprint.nodes[0].prev;
         var added: usize = 0;
-        while (node_) |node| : (node_ = node.prev) {
-            // If the last row of this node isn't wrapped we can't overlap.
-            const row = node.data.getRow(node.data.size.rows - 1);
-            if (!row.wrap) break;
+        if (overlap_len > 0) {
+            while (node_) |node| : (node_ = node.prev) {
+                // If the last row of this node isn't wrapped we can't overlap.
+                const row = node.data.getRow(node.data.size.rows - 1);
+                if (!row.wrap) break;
 
-            // We could be more accurate here and count bytes since the
-            // last wrap but its complicated and unlikely multiple pages
-            // wrap so this should be fine.
-            added += try self.window.append(node);
-            if (added >= self.window.needle.len - 1) break;
+                // We could be more accurate here and count bytes since the
+                // last wrap but its complicated and unlikely multiple pages
+                // wrap so this should be fine.
+                added += try self.window.append(node);
+                if (added >= overlap_len) break;
+            }
         }
 
         // We can use our fingerprint nodes to initialize our sliding
@@ -156,6 +159,8 @@ pub const ViewportSearch = struct {
 
         // Add any trailing overlap as well.
         trailing: {
+            if (overlap_len == 0) break :trailing;
+
             const end: *PageList.List.Node = fingerprint.nodes[fingerprint.nodes.len - 1];
             if (!end.data.getRow(end.data.size.rows - 1).wrap) break :trailing;
 
@@ -163,7 +168,7 @@ pub const ViewportSearch = struct {
             added = 0;
             while (node_) |node| : (node_ = node.next) {
                 added += try self.window.append(node);
-                if (added >= self.window.needle.len - 1) break;
+                if (added >= overlap_len) break;
 
                 // If this row doesn't wrap, then we can quit
                 const row = node.data.getRow(node.data.size.rows - 1);

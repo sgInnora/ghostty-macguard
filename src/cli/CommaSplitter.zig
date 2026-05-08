@@ -44,6 +44,12 @@ pub fn init(str: []const u8) CommaSplitter {
     };
 }
 
+fn accumulateUnicodeEscapeDigit(value: *usize, digit: u8) Error!void {
+    const digit_usize: usize = digit;
+    if (value.* > (0x10ffff - digit_usize) / 16) return error.IllegalEscape;
+    value.* = value.* * 16 + digit_usize;
+}
+
 /// return the next field, null if no more fields
 pub fn next(self: *CommaSplitter) Error!?[]const u8 {
     if (self.index >= self.str.len) return null;
@@ -175,24 +181,20 @@ pub fn next(self: *CommaSplitter) Error!?[]const u8 {
                         '0'...'9' => |d| {
                             self.index += 1;
                             unicodeescape_digits += 1;
-                            unicodeescape_value <<= 4;
-                            unicodeescape_value += d - '0';
+                            try accumulateUnicodeEscapeDigit(&unicodeescape_value, d - '0');
                         },
                         'a'...'f' => |d| {
                             self.index += 1;
                             unicodeescape_digits += 1;
-                            unicodeescape_value <<= 4;
-                            unicodeescape_value += d - 'a';
+                            try accumulateUnicodeEscapeDigit(&unicodeescape_value, d - 'a' + 10);
                         },
                         'A'...'F' => |d| {
                             self.index += 1;
                             unicodeescape_digits += 1;
-                            unicodeescape_value <<= 4;
-                            unicodeescape_value += d - 'A';
+                            try accumulateUnicodeEscapeDigit(&unicodeescape_value, d - 'A' + 10);
                         },
                         else => return error.IllegalEscape,
                     }
-                    if (unicodeescape_value > 0x10ffff) return error.IllegalEscape;
                     continue :loop .unicodeescape;
                 },
             }
@@ -354,6 +356,22 @@ test "splitter 16" {
     const testing = std.testing;
 
     var s: CommaSplitter = .init("\\u{110000}");
+    try testing.expectError(error.IllegalEscape, s.next());
+}
+
+test "splitter: unicode escape alpha digits use hex values" {
+    const std = @import("std");
+    const testing = std.testing;
+
+    var s: CommaSplitter = .init("\"\\u{abcdef}\"");
+    try testing.expectError(error.IllegalEscape, s.next());
+}
+
+test "splitter: unicode escape rejects long overflow" {
+    const std = @import("std");
+    const testing = std.testing;
+
+    var s: CommaSplitter = .init("\"\\u{100000000000000000000}\"");
     try testing.expectError(error.IllegalEscape, s.next());
 }
 

@@ -54,14 +54,15 @@ class PermissionRequest {
         var checkbox: NSButton?
         if let rememberDuration = rememberDuration {
             let checkboxTitle = formatRememberText(for: rememberDuration)
-            checkbox = NSButton(
+            let rememberCheckbox = NSButton(
                 checkboxWithTitle: checkboxTitle,
                 target: nil,
                 action: nil)
-            checkbox!.state = .off
+            rememberCheckbox.state = .off
+            checkbox = rememberCheckbox
 
             // Set checkbox as accessory view
-            alert.accessoryView = checkbox
+            alert.accessoryView = rememberCheckbox
         }
 
         // Show the alert

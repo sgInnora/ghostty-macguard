@@ -98,7 +98,7 @@ extension BaseTerminalController {
 @available(macOS 26.0, *)
 private class TerminalGlassView: NSView {
     private let glassEffectView: NSGlassEffectView
-    private var topConstraint: NSLayoutConstraint!
+    private var topConstraint: NSLayoutConstraint?
     private let tintOverlay: NSView
 
     init(topOffset: CGFloat) {
@@ -111,10 +111,11 @@ private class TerminalGlassView: NSView {
         // Glass effect view fills this view.
         glassEffectView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glassEffectView)
-        topConstraint = glassEffectView.topAnchor.constraint(
+        let topConstraint = glassEffectView.topAnchor.constraint(
             equalTo: topAnchor,
             constant: topOffset
         )
+        self.topConstraint = topConstraint
         NSLayoutConstraint.activate([
             topConstraint,
             glassEffectView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -159,7 +160,7 @@ private class TerminalGlassView: NSView {
     /// Updates the top inset offset for both the glass effect and tint overlay.
     /// Call this when the safe area insets change (e.g., during layout).
     func updateTopInset(_ offset: CGFloat) {
-        topConstraint.constant = offset
+        topConstraint?.constant = offset
     }
 
     /// Updates the tint overlay visibility based on window key status.

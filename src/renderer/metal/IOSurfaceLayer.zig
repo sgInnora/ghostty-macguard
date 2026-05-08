@@ -105,8 +105,8 @@ fn setSurfaceCallback(
     // discard the improperly sized surface it creates jank.
     const bounds = layer.getProperty(macos.graphics.Rect, "bounds");
     const scale = layer.getProperty(f64, "contentsScale");
-    const width: usize = @intFromFloat(bounds.size.width * scale);
-    const height: usize = @intFromFloat(bounds.size.height * scale);
+    const width = layerPixelDimension(bounds.size.width, scale) orelse return;
+    const height = layerPixelDimension(bounds.size.height, scale) orelse return;
     if (width != surface.getWidth() or height != surface.getHeight()) {
         log.debug(
             "setSurfaceCallback(): surface is wrong size for layer, discarding. surface = {d}x{d}, layer = {d}x{d}",
@@ -116,6 +116,24 @@ fn setSurfaceCallback(
     }
 
     layer.setProperty("contents", surface);
+}
+
+fn layerPixelDimension(points: f64, scale: f64) ?usize {
+    if (!std.math.isFinite(points) or
+        !std.math.isFinite(scale) or
+        points <= 0 or
+        scale <= 0)
+    {
+        return null;
+    }
+
+    const pixels = points * scale;
+    if (!std.math.isFinite(pixels) or pixels <= 0) return null;
+
+    const max_float: f64 = @floatFromInt(std.math.maxInt(usize));
+    if (pixels > max_float) return null;
+
+    return @intFromFloat(@floor(pixels));
 }
 
 pub const DisplayCallback = ?*align(8) const fn (?*anyopaque) void;

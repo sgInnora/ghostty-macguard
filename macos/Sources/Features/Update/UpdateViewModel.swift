@@ -23,13 +23,12 @@ class UpdateViewModel: ObservableObject {
             }
             return "Update Available"
         case .downloading(let download):
-            if let expectedLength = download.expectedLength, expectedLength > 0 {
-                let progress = Double(download.progress) / Double(expectedLength)
+            if let progress = download.fractionComplete {
                 return String(format: "Downloading: %.0f%%", progress * 100)
             }
             return "Downloading…"
         case .extracting(let extracting):
-            return String(format: "Preparing: %.0f%%", extracting.progress * 100)
+            return String(format: "Preparing: %.0f%%", extracting.fractionComplete * 100)
         case .installing(let install):
             return install.isAutoUpdate ? "Restart to Complete Update" : "Installing…"
         case .notFound:
@@ -109,13 +108,12 @@ class UpdateViewModel: ObservableObject {
             let version = update.appcastItem.displayVersionString
             return version.isEmpty ? nil : version
         case .downloading(let download):
-            if let expectedLength = download.expectedLength, expectedLength > 0 {
-                let percentage = Double(download.progress) / Double(expectedLength) * 100
-                return String(format: "%.0f%%", percentage)
+            if let progress = download.fractionComplete {
+                return String(format: "%.0f%%", progress * 100)
             }
             return nil
         case .extracting(let extracting):
-            return String(format: "%.0f%%", extracting.progress * 100)
+            return String(format: "%.0f%%", extracting.fractionComplete * 100)
         default:
             return nil
         }
@@ -357,10 +355,20 @@ enum UpdateState: Equatable {
         let cancel: () -> Void
         let expectedLength: UInt64?
         let progress: UInt64
+
+        var fractionComplete: Double? {
+            guard let expectedLength, expectedLength > 0 else { return nil }
+            return min(1, max(0, Double(progress) / Double(expectedLength)))
+        }
     }
 
     struct Extracting {
         let progress: Double
+
+        var fractionComplete: Double {
+            guard progress.isFinite else { return 0 }
+            return min(1, max(0, progress))
+        }
     }
 
     struct Installing {

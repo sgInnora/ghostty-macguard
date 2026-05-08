@@ -97,7 +97,20 @@ pub const Option = enum {
                 while (pos < metadata.len and std.ascii.isWhitespace(metadata[pos])) pos += 1;
                 // bail if we are out of metadata
                 if (pos >= metadata.len) return null;
-                if (!std.mem.startsWith(u8, metadata[pos..], @tagName(key))) {
+                const key_name = @tagName(key);
+                if (!std.mem.startsWith(u8, metadata[pos..], key_name)) {
+                    // this isn't the key we are looking for, skip to the next option, or bail if
+                    // there is no next option
+                    pos = std.mem.indexOfScalarPos(u8, metadata, pos, ':') orelse return null;
+                    pos += 1;
+                    continue;
+                }
+
+                const key_end = pos + key_name.len;
+                if (key_end < metadata.len and
+                    metadata[key_end] != '=' and
+                    !std.ascii.isWhitespace(metadata[key_end]))
+                {
                     // this isn't the key we are looking for, skip to the next option, or bail if
                     // there is no next option
                     pos = std.mem.indexOfScalarPos(u8, metadata, pos, ':') orelse return null;
@@ -105,7 +118,7 @@ pub const Option = enum {
                     continue;
                 }
                 // skip past the key
-                pos += @tagName(key).len;
+                pos = key_end;
                 // skip any whitespace
                 while (pos < metadata.len and std.ascii.isWhitespace(metadata[pos])) pos += 1;
                 // bail if we are out of metadata
@@ -270,6 +283,21 @@ test "OSC: 5522: valid id" {
     const cmd = p.end('\x1b').?.*;
     try testing.expect(cmd == .kitty_clipboard_protocol);
     try testing.expectEqualStrings("5c076ad9-d36f-4705-847b-d4dbf356cc0d", cmd.kitty_clipboard_protocol.readOption(.id).?);
+}
+
+test "OSC: 5522: option names require a boundary" {
+    const testing = std.testing;
+
+    var p: Parser = .init(testing.allocator);
+    defer p.deinit();
+
+    const input = "5522;id2=bad:typewriter=bad:id=good:type=read";
+    for (input) |ch| p.next(ch);
+
+    const cmd = p.end('\x1b').?.*;
+    try testing.expect(cmd == .kitty_clipboard_protocol);
+    try testing.expectEqualStrings("good", cmd.kitty_clipboard_protocol.readOption(.id).?);
+    try testing.expectEqual(.read, cmd.kitty_clipboard_protocol.readOption(.type).?);
 }
 
 test "OSC: 5522: invalid id" {

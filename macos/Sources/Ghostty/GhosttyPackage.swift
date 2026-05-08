@@ -29,19 +29,31 @@ extension Ghostty {
 
     static var info: Info {
         let raw = ghostty_info()
-        let version = NSString(
-            bytes: raw.version,
-            length: Int(raw.version_len),
-            encoding: NSUTF8StringEncoding
-        ) ?? "unknown"
+        let version = Ghostty.utf8String(bytes: raw.version, count: raw.version_len) ?? "unknown"
 
-        return Info(mode: raw.build_mode, version: String(version))
+        return Info(mode: raw.build_mode, version: version)
     }
 }
 
 // MARK: General Helpers
 
 extension Ghostty {
+    static func cString(_ ptr: UnsafePointer<CChar>?) -> String? {
+        guard let ptr else { return nil }
+        return String(cString: ptr, encoding: .utf8)
+    }
+
+    static func utf8String<Bytes>(bytes: UnsafePointer<Bytes>?, count: Int) -> String? {
+        guard let bytes, count >= 0 else { return nil }
+        let data = Data(bytes: bytes, count: count)
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func utf8String<Bytes>(bytes: UnsafePointer<Bytes>?, count: UInt) -> String? {
+        guard count <= UInt(Int.max) else { return nil }
+        return utf8String(bytes: bytes, count: Int(count))
+    }
+
     enum LaunchSource: String {
         case cli
         case app
@@ -74,8 +86,7 @@ extension Ghostty {
 
         var string: String {
             guard let ptr = cString.ptr else { return "" }
-            let data = Data(bytes: ptr, count: Int(cString.len))
-            return String(data: data, encoding: .utf8) ?? ""
+            return Ghostty.utf8String(bytes: ptr, count: cString.len) ?? ""
         }
 
         deinit {
@@ -301,10 +312,13 @@ extension Ghostty {
                 return nil
             }
 
-            return ClipboardContent(
-                mime: String(cString: mimePtr),
-                data: String(cString: dataPtr)
-            )
+            guard let mime = Ghostty.cString(mimePtr),
+                  !mime.isEmpty,
+                  let data = Ghostty.cString(dataPtr) else {
+                return nil
+            }
+
+            return ClipboardContent(mime: mime, data: data)
         }
     }
 

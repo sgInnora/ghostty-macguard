@@ -7,7 +7,8 @@ const grid_ref = @import("grid_ref.zig");
 const selection_c = @import("selection.zig");
 const ZigTerminal = @import("../Terminal.zig");
 const formatterpkg = @import("../formatter.zig");
-const Result = @import("result.zig").Result;
+const c_result = @import("result.zig");
+const Result = c_result.Result;
 
 /// Wrapper around formatter that tracks the allocator for C API usage.
 const FormatterWrapper = struct {
@@ -180,7 +181,7 @@ pub fn format_buf(
                 // space we actually needed.
                 var discarding: std.Io.Writer.Discarding = .init(&.{});
                 t.format(&discarding.writer) catch unreachable;
-                out_written.* = @intCast(discarding.count);
+                out_written.* = c_result.discardingCountToUsize(discarding.count);
                 return .out_of_space;
             },
         },

@@ -79,7 +79,7 @@ fn utf8DecodeUntilControlSeqScalar(
         // valid range.
         var valid: usize = 1; // lead byte is valid
         for (0..seq.len - 1) |ci| {
-            if (decode_offset + valid >= decode.len) {
+            if (decode.len - decode_offset <= valid) {
                 // Truncated at end of buffer: treat as incomplete
                 // input that may be completed later. Stop decoding
                 // without consuming these bytes.

@@ -25,6 +25,50 @@ const Row = pagepkg.Row;
 
 const log = std.log.scoped(.page_list);
 
+fn remainingRowsBelow(rows: usize, y: usize) usize {
+    return rows -| y -| 1;
+}
+
+fn cellCountFromUsize(value: usize) size.CellCountInt {
+    return std.math.cast(size.CellCountInt, value) orelse
+        std.math.maxInt(size.CellCountInt);
+}
+
+fn remainingColsRight(cols: size.CellCountInt, x: size.CellCountInt) usize {
+    return @as(usize, cols) -| @as(usize, x) -| 1;
+}
+
+const WrapOffset = struct {
+    rows: usize,
+    x: size.CellCountInt,
+};
+
+fn leftWrapOffset(
+    cols: size.CellCountInt,
+    x: size.CellCountInt,
+    n: usize,
+) WrapOffset {
+    const cols_usize = @as(usize, cols);
+    const extra_after_wrap = n - @as(usize, x) - 1;
+    return .{
+        .rows = 1 +| extra_after_wrap / cols_usize,
+        .x = cellCountFromUsize(cols_usize - 1 - extra_after_wrap % cols_usize),
+    };
+}
+
+fn rightWrapOffset(
+    cols: size.CellCountInt,
+    x: size.CellCountInt,
+    n: usize,
+) WrapOffset {
+    const cols_usize = @as(usize, cols);
+    const extra_after_wrap = n - remainingColsRight(cols, x) - 1;
+    return .{
+        .rows = 1 +| extra_after_wrap / cols_usize,
+        .x = cellCountFromUsize(extra_after_wrap % cols_usize),
+    };
+}
+
 /// The number of PageList.Nodes we preheat the pool with. A node is
 /// a very small struct so we can afford to preheat many, but the exact
 /// number is uncertain. Any number too large is wasting memory, any number
@@ -1052,7 +1096,7 @@ fn resizeCols(
 
         break :cursor .{
             .tracked_pin = try self.trackPin(p),
-            .remaining_rows = self.rows - c.y - 1,
+            .remaining_rows = remainingRowsBelow(self.rows, @as(usize, c.y)),
             .wrapped_rows = wrapped,
         };
     } else null;
@@ -1173,7 +1217,7 @@ fn resizeCols(
             break :wrapped wrapped;
         };
 
-        const current = self.rows - active_pt.active.y - 1;
+        const current = remainingRowsBelow(self.rows, active_pt.active.y);
 
         var req_rows = c.remaining_rows;
         req_rows -|= wrapped -| c.wrapped_rows;
@@ -1258,7 +1302,10 @@ const ReflowCursor = struct {
                 // col width instead.
                 if (p.x >= cols_len) p.x = @min(
                     p.x,
-                    self.page.size.cols - 1 - self.x,
+                    cellCountFromUsize(remainingColsRight(
+                        self.page.size.cols,
+                        self.x,
+                    )),
                 );
 
                 // We increase our col len to at least include this pin.
@@ -3094,6 +3141,15 @@ pub fn maxSize(self: *const PageList) usize {
     return @max(self.explicit_max_size, self.min_max_size);
 }
 
+fn pageAllocationWouldExceedMaxSize(page_size: usize, max_size: usize) bool {
+    return page_size > max_size or PagePool.item_size > max_size - page_size;
+}
+
+fn growWouldStillBeShort(total_rows: usize, rows: size.CellCountInt) bool {
+    const required_rows = @as(usize, rows);
+    return total_rows < required_rows and required_rows - total_rows > 1;
+}
+
 /// Grow the active area by exactly one row.
 ///
 /// This may allocate, but also may not if our current page has more
@@ -3132,7 +3188,7 @@ pub fn grow(self: *PageList) Allocator.Error!?*List.Node {
     // initial allocation.
     if (self.pages.first != null and
         self.pages.first != self.pages.last and
-        self.page_size + PagePool.item_size > self.maxSize())
+        pageAllocationWouldExceedMaxSize(self.page_size, self.maxSize()))
     prune: {
         const first = self.pages.popFirst().?;
         assert(first != last);
@@ -3143,7 +3199,7 @@ pub fn grow(self: *PageList) Allocator.Error!?*List.Node {
         // If our total row count is now less than our required
         // rows then we can't prune. The "+ 1" is because we'll add one
         // more row below.
-        if (self.total_rows + 1 < self.rows) {
+        if (growWouldStillBeShort(self.total_rows, self.rows)) {
             self.pages.prepend(first);
             assert(self.pages.first == first);
             self.total_rows += first.data.size.rows;
@@ -3573,7 +3629,9 @@ pub fn eraseRowBounded(
     // If the row limit is less than the remaining rows before the end of the
     // page, then we clear the row, rotate it to the end of the boundary limit
     // and update our pins.
-    if (node.data.size.rows - pn.y > limit) {
+    const remaining_rows = @as(usize, node.data.size.rows) - @as(usize, pn.y);
+    if (remaining_rows > limit) {
+        const limit_y = cellCountFromUsize(@as(usize, pn.y) + limit);
         node.data.clearCells(&rows[pn.y], 0, node.data.size.cols);
         fastmem.rotateOnce(Row, rows[pn.y..][0 .. limit + 1]);
 
@@ -3592,7 +3650,7 @@ pub fn eraseRowBounded(
                 const p = self.viewport_pin;
                 if (p.node != node or
                     p.y < pn.y or
-                    p.y > pn.y + limit or
+                    p.y > limit_y or
                     p.y == 0) break :viewport;
                 v.* -= 1;
             }
@@ -3603,7 +3661,7 @@ pub fn eraseRowBounded(
         for (pin_keys) |p| {
             if (p.node == node and
                 p.y >= pn.y and
-                p.y <= pn.y + limit)
+                p.y <= limit_y)
             {
                 if (p.y == 0) {
                     p.x = 0;
@@ -3627,7 +3685,7 @@ pub fn eraseRowBounded(
     // We need to keep track of how many rows we've shifted so that we can
     // determine at what point we need to do a partial shift on subsequent
     // pages.
-    var shifted: usize = node.data.size.rows - pn.y;
+    var shifted: usize = remaining_rows;
 
     // Update tracked pins.
     {
@@ -4612,7 +4670,7 @@ pub const CellIterator = struct {
 
         switch (self.row_it.page_it.direction) {
             .right_down => {
-                if (cell.x + 1 < cell.node.data.size.cols) {
+                if (remainingColsRight(cell.node.data.size.cols, cell.x) > 0) {
                     // We still have cells in this row, increase x.
                     var copy = cell;
                     copy.x += 1;
@@ -4772,8 +4830,10 @@ pub const PageIterator = struct {
 
             .count => |*limit| count: {
                 assert(limit.* > 0); // should be handled already
-                const len = @min(row.node.data.size.rows - row.y, limit.*);
-                if (len > limit.*) {
+                const start = @as(usize, row.y);
+                const end = @as(usize, row.node.data.size.rows);
+                const len = @min(end - start, limit.*);
+                if (len < limit.*) {
                     self.row = row.down(len);
                     limit.* -= len;
                 } else {
@@ -4783,7 +4843,7 @@ pub const PageIterator = struct {
                 break :count .{
                     .node = row.node,
                     .start = row.y,
-                    .end = row.y + len,
+                    .end = cellCountFromUsize(start + len),
                 };
             },
 
@@ -4841,8 +4901,9 @@ pub const PageIterator = struct {
 
             .count => |*limit| count: {
                 assert(limit.* > 0); // should be handled already
-                const len = @min(row.y, limit.*);
-                if (len > limit.*) {
+                const end = @as(usize, row.y) + 1;
+                const len = @min(end, limit.*);
+                if (len < limit.*) {
                     self.row = row.up(len);
                     limit.* -= len;
                 } else {
@@ -4851,8 +4912,8 @@ pub const PageIterator = struct {
 
                 break :count .{
                     .node = row.node,
-                    .start = row.y - len,
-                    .end = row.y - 1,
+                    .start = cellCountFromUsize(end - len),
+                    .end = cellCountFromUsize(end),
                 };
             },
 
@@ -5316,18 +5377,17 @@ pub const Pin = struct {
 
     /// Move the pin left n columns. n must fit within the size.
     pub inline fn left(self: Pin, n: usize) Pin {
-        assert(n <= self.x);
+        assert(n <= @as(usize, self.x));
         var result = self;
-        result.x -= std.math.cast(size.CellCountInt, n) orelse result.x;
+        result.x -|= cellCountFromUsize(n);
         return result;
     }
 
     /// Move the pin right n columns. n must fit within the size.
     pub inline fn right(self: Pin, n: usize) Pin {
-        assert(self.x + n < self.node.data.size.cols);
+        assert(n <= remainingColsRight(self.node.data.size.cols, self.x));
         var result = self;
-        result.x +|= std.math.cast(size.CellCountInt, n) orelse
-            std.math.maxInt(size.CellCountInt);
+        result.x +|= cellCountFromUsize(n);
         return result;
     }
 
@@ -5349,7 +5409,6 @@ pub const Pin = struct {
     ///
     /// If the offset goes beyond the top of the screen, returns null.
     ///
-    /// TODO: Unit tests.
     pub fn leftWrap(self: Pin, n: usize) ?Pin {
         // NOTE: This assumes that all pages have the same width, which may
         //       be violated under certain circumstances by incomplete reflow.
@@ -5358,14 +5417,12 @@ pub const Pin = struct {
 
         if (n <= remaining_in_row) return self.left(n);
 
-        const extra_after_remaining = n - remaining_in_row;
+        const wrap = leftWrapOffset(cols, self.x, n);
 
-        const rows_off = 1 + extra_after_remaining / cols;
-
-        switch (self.upOverflow(rows_off)) {
+        switch (self.upOverflow(wrap.rows)) {
             .offset => |v| {
                 var result = v;
-                result.x = @intCast(cols - extra_after_remaining % cols);
+                result.x = wrap.x;
                 return result;
             },
             .overflow => return null,
@@ -5376,23 +5433,20 @@ pub const Pin = struct {
     ///
     /// If the offset goes beyond the bottom of the screen, returns null.
     ///
-    /// TODO: Unit tests.
     pub fn rightWrap(self: Pin, n: usize) ?Pin {
         // NOTE: This assumes that all pages have the same width, which may
         //       be violated under certain circumstances by incomplete reflow.
         const cols = self.node.data.size.cols;
-        const remaining_in_row = cols - self.x - 1;
+        const remaining_in_row = remainingColsRight(cols, self.x);
 
         if (n <= remaining_in_row) return self.right(n);
 
-        const extra_after_remaining = n - remaining_in_row;
+        const wrap = rightWrapOffset(cols, self.x, n);
 
-        const rows_off = 1 + extra_after_remaining / cols;
-
-        switch (self.downOverflow(rows_off)) {
+        switch (self.downOverflow(wrap.rows)) {
             .offset => |v| {
                 var result = v;
-                result.x = @intCast(extra_after_remaining % cols - 1);
+                result.x = wrap.x;
                 return result;
             },
             .overflow => return null,
@@ -5539,6 +5593,65 @@ pub const Cell = struct {
         } };
     }
 };
+
+test "PageList: remainingRowsBelow saturates" {
+    const testing = std.testing;
+
+    try testing.expectEqual(@as(usize, 4), remainingRowsBelow(10, 5));
+    try testing.expectEqual(@as(usize, 0), remainingRowsBelow(10, 10));
+    try testing.expectEqual(@as(usize, 4), remainingColsRight(10, 5));
+    try testing.expectEqual(@as(usize, 0), remainingColsRight(10, 10));
+    try testing.expectEqual(
+        std.math.maxInt(size.CellCountInt),
+        cellCountFromUsize(@as(usize, std.math.maxInt(size.CellCountInt)) + 1),
+    );
+}
+
+test "PageList Pin wrap movement crosses row boundaries" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+
+    var s = try init(alloc, 10, 4, null);
+    defer s.deinit();
+
+    const page = s.pages.first.?;
+
+    const left_start: Pin = .{ .node = page, .y = 2, .x = 0 };
+    {
+        const p = left_start.leftWrap(1).?;
+        try testing.expectEqual(@as(size.CellCountInt, 1), p.y);
+        try testing.expectEqual(@as(size.CellCountInt, 9), p.x);
+    }
+    {
+        const p = left_start.leftWrap(10).?;
+        try testing.expectEqual(@as(size.CellCountInt, 1), p.y);
+        try testing.expectEqual(@as(size.CellCountInt, 0), p.x);
+    }
+    {
+        const p = left_start.leftWrap(11).?;
+        try testing.expectEqual(@as(size.CellCountInt, 0), p.y);
+        try testing.expectEqual(@as(size.CellCountInt, 9), p.x);
+    }
+    try testing.expect(left_start.leftWrap(21) == null);
+
+    const right_start: Pin = .{ .node = page, .y = 1, .x = 9 };
+    {
+        const p = right_start.rightWrap(1).?;
+        try testing.expectEqual(@as(size.CellCountInt, 2), p.y);
+        try testing.expectEqual(@as(size.CellCountInt, 0), p.x);
+    }
+    {
+        const p = right_start.rightWrap(10).?;
+        try testing.expectEqual(@as(size.CellCountInt, 2), p.y);
+        try testing.expectEqual(@as(size.CellCountInt, 9), p.x);
+    }
+    {
+        const p = right_start.rightWrap(11).?;
+        try testing.expectEqual(@as(size.CellCountInt, 3), p.y);
+        try testing.expectEqual(@as(size.CellCountInt, 0), p.x);
+    }
+    try testing.expect(right_start.rightWrap(21) == null);
+}
 
 test "PageList" {
     const testing = std.testing;
@@ -7911,6 +8024,67 @@ test "PageList pageIterator reverse history two pages" {
         try testing.expectEqual(active_tl.y, chunk.end);
     }
     try testing.expect(it.next() == null);
+}
+
+test "PageList pageIterator count spans pages" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+
+    var s = try init(alloc, 80, 24, null);
+    defer s.deinit();
+
+    const first_node = s.pages.last.?;
+    const first_page = first_node.data;
+    first_node.data.pauseIntegrityChecks(true);
+    for (0..first_page.capacity.rows - first_page.size.rows) |_| {
+        try testing.expect(try s.grow() == null);
+    }
+    first_node.data.pauseIntegrityChecks(false);
+    try testing.expect(try s.grow() != null);
+
+    const second_node = s.pages.last.?;
+    const first_rows = @as(usize, first_node.data.size.rows);
+
+    var down = PageIterator{
+        .row = .{
+            .node = first_node,
+            .y = cellCountFromUsize(first_rows - 2),
+        },
+        .limit = .{ .count = 3 },
+        .direction = .right_down,
+    };
+    {
+        const chunk = down.next().?;
+        try testing.expect(chunk.node == first_node);
+        try testing.expectEqual(cellCountFromUsize(first_rows - 2), chunk.start);
+        try testing.expectEqual(cellCountFromUsize(first_rows), chunk.end);
+    }
+    {
+        const chunk = down.next().?;
+        try testing.expect(chunk.node == second_node);
+        try testing.expectEqual(@as(size.CellCountInt, 0), chunk.start);
+        try testing.expectEqual(@as(size.CellCountInt, 1), chunk.end);
+    }
+    try testing.expect(down.next() == null);
+
+    var up = PageIterator{
+        .row = .{ .node = second_node, .y = 0 },
+        .limit = .{ .count = 3 },
+        .direction = .left_up,
+    };
+    {
+        const chunk = up.next().?;
+        try testing.expect(chunk.node == second_node);
+        try testing.expectEqual(@as(size.CellCountInt, 0), chunk.start);
+        try testing.expectEqual(@as(size.CellCountInt, 1), chunk.end);
+    }
+    {
+        const chunk = up.next().?;
+        try testing.expect(chunk.node == first_node);
+        try testing.expectEqual(cellCountFromUsize(first_rows - 2), chunk.start);
+        try testing.expectEqual(cellCountFromUsize(first_rows), chunk.end);
+    }
+    try testing.expect(up.next() == null);
 }
 
 test "PageList cellIterator" {
@@ -13750,7 +13924,7 @@ test "PageList grow reuses non-standard page without leak" {
     try testing.expect(s.pages.first != s.pages.last);
 
     // Continue growing until we exceed max_size AND the last page is full
-    while (s.page_size + PagePool.item_size <= s.maxSize() or
+    while (!pageAllocationWouldExceedMaxSize(s.page_size, s.maxSize()) or
         s.pages.last.?.data.size.rows < s.pages.last.?.data.capacity.rows)
     {
         _ = try s.grow();
@@ -13804,7 +13978,7 @@ test "PageList grow non-standard page prune protection" {
     //
     // Bug trigger conditions (all must be true simultaneously):
     // 1. first page is non-standard (memory.len > std_size)
-    // 2. page_size + PagePool.item_size > maxSize() (triggers prune consideration)
+    // 2. page allocation would exceed maxSize() (triggers prune consideration)
     // 3. pages.first != pages.last (have multiple pages)
     // 4. total_rows >= self.rows (have enough rows for active area)
     // 5. total_rows - first.size.rows + 1 < self.rows (prune would lose too many)
@@ -13850,7 +14024,7 @@ test "PageList grow non-standard page prune protection" {
 
     // Verify prune path conditions are met
     try testing.expect(s.pages.first != s.pages.last);
-    try testing.expect(s.page_size + PagePool.item_size > s.maxSize());
+    try testing.expect(pageAllocationWouldExceedMaxSize(s.page_size, s.maxSize()));
     try testing.expect(s.totalRows() >= s.rows);
 
     // Verify last page is at capacity (so grow must prune or allocate new)

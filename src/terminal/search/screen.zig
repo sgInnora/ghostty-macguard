@@ -23,6 +23,18 @@ const reloadActive_tw = tripwire.module(enum {
     history_append_existing,
 }, ScreenSearch.reloadActive);
 
+fn matchCount(active_len: usize, history_len: usize) usize {
+    return active_len +| history_len;
+}
+
+fn checkedMatchCount(
+    active_len: usize,
+    history_len: usize,
+) Allocator.Error!usize {
+    return std.math.add(usize, active_len, history_len) catch
+        return error.OutOfMemory;
+}
+
 /// Searches for a needle within a Screen, handling active area updates,
 /// pages being pruned from the screen (e.g. scrollback limits), and more.
 ///
@@ -179,7 +191,10 @@ pub const ScreenSearch = struct {
 
     /// Returns the total number of matches found so far.
     pub fn matchesLen(self: *const ScreenSearch) usize {
-        return self.active_results.items.len + self.history_results.items.len;
+        return matchCount(
+            self.active_results.items.len,
+            self.history_results.items.len,
+        );
     }
 
     /// Returns all matches as an owned slice (caller must free).
@@ -191,9 +206,13 @@ pub const ScreenSearch = struct {
     ) Allocator.Error![]FlattenedHighlight {
         const active_results = self.active_results.items;
         const history_results = self.history_results.items;
+        const total_len = try checkedMatchCount(
+            active_results.len,
+            history_results.len,
+        );
         const results = try alloc.alloc(
             FlattenedHighlight,
-            active_results.len + history_results.len,
+            total_len,
         );
         errdefer alloc.free(results);
 
@@ -527,7 +546,7 @@ pub const ScreenSearch = struct {
             if (self.selected) |*m| selected: {
                 const active_len = self.active_results.items.len;
                 if (m.idx < active_len) break :selected;
-                m.idx += added_len;
+                m.idx +|= added_len;
 
                 // Moving the idx should not change our targeted result
                 // since the history is immutable.
@@ -639,7 +658,7 @@ pub const ScreenSearch = struct {
             // need to fix up our offsets.
             if (old_idx >= old_active_len) {
                 m.idx -= old_active_len;
-                m.idx += self.active_results.items.len;
+                m.idx +|= self.active_results.items.len;
                 break :fixup;
             }
 
@@ -675,9 +694,8 @@ pub const ScreenSearch = struct {
         }
 
         const history_len = self.history_results.items.len;
-        if (sel.idx < active_len + history_len) {
-            return self.history_results.items[sel.idx - active_len];
-        }
+        const history_idx = sel.idx - active_len;
+        if (history_idx < history_len) return self.history_results.items[history_idx];
 
         return null;
     }
@@ -742,7 +760,13 @@ pub const ScreenSearch = struct {
 
         const active_len = self.active_results.items.len;
         const history_len = self.history_results.items.len;
-        const next_idx = if (prev.idx + 1 >= active_len + history_len) 0 else prev.idx + 1;
+        const total_len = matchCount(active_len, history_len);
+        if (total_len == 0) {
+            prev.deinit(self.screen);
+            self.selected = null;
+            return false;
+        }
+        const next_idx = if (prev.idx >= total_len - 1) 0 else prev.idx + 1;
         const hl: FlattenedHighlight = if (next_idx < active_len)
             self.active_results.items[active_len - 1 - next_idx]
         else
@@ -789,8 +813,9 @@ pub const ScreenSearch = struct {
             // and we store our selection.
             const active_len = self.active_results.items.len;
             const history_len = self.history_results.items.len;
+            const total_len = matchCount(active_len, history_len);
             self.selected = .{
-                .idx = active_len + history_len - 1,
+                .idx = total_len - 1,
                 .highlight = tracked,
             };
             return true;
@@ -798,7 +823,13 @@ pub const ScreenSearch = struct {
 
         const active_len = self.active_results.items.len;
         const history_len = self.history_results.items.len;
-        const next_idx = if (prev.idx != 0) prev.idx - 1 else active_len - 1 + history_len;
+        const total_len = matchCount(active_len, history_len);
+        if (total_len == 0) {
+            prev.deinit(self.screen);
+            self.selected = null;
+            return false;
+        }
+        const next_idx = if (prev.idx != 0) prev.idx - 1 else total_len - 1;
 
         const hl: FlattenedHighlight = if (next_idx < active_len)
             self.active_results.items[active_len - 1 - next_idx]
@@ -903,6 +934,9 @@ test "simple search with history" {
             .y = 0,
         } }, t.screens.active.pages.pointFromPin(.screen, sel.end).?);
     }
+
+    try testing.expect(try search.select(.prev));
+    try testing.expect(try search.select(.prev));
 }
 
 test "reload active with history change" {

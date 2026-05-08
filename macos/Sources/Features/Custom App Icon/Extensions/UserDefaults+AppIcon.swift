@@ -19,7 +19,13 @@ extension UserDefaults {
         }
 
         set {
+            guard let newValue else {
+                removeObject(forKey: Self.customIconKeyNew)
+                return
+            }
+
             guard let newData = try? JSONEncoder().encode(newValue) else {
+                removeObject(forKey: Self.customIconKeyNew)
                 return
             }
 

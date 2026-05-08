@@ -227,13 +227,15 @@ class SurfaceScrollView: NSView {
             let cellHeight = surfaceView.cellSize.height
             if cellHeight > 0, let scrollbar = surfaceView.scrollbar {
                 // Invert coordinate system: terminal offset is from top, AppKit position from bottom
-                let offsetY =
-                    CGFloat(scrollbar.total - scrollbar.offset - scrollbar.len) * cellHeight
-                scrollView.contentView.scroll(to: CGPoint(x: 0, y: offsetY))
+                let remainingRows = scrollbar.total > scrollbar.offset ? scrollbar.total - scrollbar.offset : 0
+                let scrollbackRows = remainingRows > scrollbar.len ? remainingRows - scrollbar.len : 0
+                if let offsetY = rowPixelHeight(scrollbackRows, cellHeight: cellHeight) {
+                    scrollView.contentView.scroll(to: CGPoint(x: 0, y: offsetY))
+                }
 
                 // Track the current row position to avoid redundant movements when we
                 // move the scrollbar.
-                lastSentRow = Int(scrollbar.offset)
+                lastSentRow = Int(min(scrollbar.offset, UInt64(Int.max)))
             }
         }
 
@@ -269,13 +271,22 @@ class SurfaceScrollView: NSView {
         // and just don't scroll (there's no where to scroll anyways). This can
         // happen with a tiny terminal.
         let cellHeight = surfaceView.cellSize.height
-        guard cellHeight > 0 else { return }
+        guard cellHeight > 0 && cellHeight.isFinite else { return }
 
         // AppKit views are +Y going up, so we calculate from the bottom
         let visibleRect = scrollView.contentView.documentVisibleRect
         let documentHeight = documentView.frame.height
-        let scrollOffset = documentHeight - visibleRect.origin.y - visibleRect.height
-        let row = Int(scrollOffset / cellHeight)
+        let scrollOffset = max(0, documentHeight - visibleRect.origin.y - visibleRect.height)
+        let rowFloat = floor(scrollOffset / cellHeight)
+        guard rowFloat.isFinite else { return }
+
+        var row = Int(min(rowFloat, CGFloat(Int.max)))
+        if let scrollbar = surfaceView.scrollbar {
+            let maxScrollableRows = scrollbar.total > scrollbar.len
+                ? Int(min(scrollbar.total - scrollbar.len, UInt64(Int.max)))
+                : 0
+            row = min(row, maxScrollableRows)
+        }
 
         // Only send action if the row changed to avoid action spam
         guard row != lastSentRow else { return }
@@ -358,11 +369,24 @@ class SurfaceScrollView: NSView {
             // The document view must have the same vertical padding around the
             // scrollback grid as the content view has around the terminal grid
             // otherwise the content view loses alignment with the surface.
-            let documentGridHeight = CGFloat(scrollbar.total) * cellHeight
-            let padding = contentHeight - (CGFloat(scrollbar.len) * cellHeight)
-            return documentGridHeight + padding
+            guard let documentGridHeight = rowPixelHeight(scrollbar.total, cellHeight: cellHeight),
+                  let visibleGridHeight = rowPixelHeight(scrollbar.len, cellHeight: cellHeight) else {
+                return contentHeight
+            }
+
+            let padding = max(0, contentHeight - visibleGridHeight)
+            let height = documentGridHeight + padding
+            guard height.isFinite else { return contentHeight }
+            return max(contentHeight, height)
         }
         return contentHeight
+    }
+
+    private func rowPixelHeight(_ rows: UInt64, cellHeight: CGFloat) -> CGFloat? {
+        guard cellHeight > 0 && cellHeight.isFinite else { return nil }
+        let height = CGFloat(rows) * cellHeight
+        guard height.isFinite else { return nil }
+        return height
     }
 
     // MARK: Mouse events

@@ -51,7 +51,7 @@ pub const Binding = struct {
         data: anytype,
         usage: Usage,
     ) !void {
-        const info = dataInfo(data);
+        const info = try dataInfo(data);
         glad.context.BufferData.?(
             @intFromEnum(b.target),
             info.size,
@@ -68,10 +68,12 @@ pub const Binding = struct {
         offset: usize,
         data: anytype,
     ) !void {
-        const info = dataInfo(data);
+        const info = try dataInfo(data);
+        const gl_offset = std.math.cast(isize, offset) orelse
+            return error.OpenGLBufferTooLarge;
         glad.context.BufferSubData.?(
             @intFromEnum(b.target),
-            @intCast(offset),
+            gl_offset,
             info.size,
             info.ptr,
         );
@@ -86,9 +88,11 @@ pub const Binding = struct {
         comptime T: type,
         usage: Usage,
     ) !void {
+        const gl_size = std.math.cast(isize, @sizeOf(T)) orelse
+            return error.OpenGLBufferTooLarge;
         glad.context.BufferData.?(
             @intFromEnum(b.target),
-            @sizeOf(T),
+            gl_size,
             null,
             @intFromEnum(usage),
         );
@@ -101,28 +105,36 @@ pub const Binding = struct {
         size: usize,
         usage: Usage,
     ) !void {
+        const gl_size = std.math.cast(isize, size) orelse
+            return error.OpenGLBufferTooLarge;
         glad.context.BufferData.?(
             @intFromEnum(b.target),
-            @intCast(size),
+            gl_size,
             null,
             @intFromEnum(usage),
         );
         try errors.getError();
     }
 
-    fn dataInfo(data: anytype) struct {
+    fn dataInfo(data: anytype) !struct {
         size: isize,
         ptr: *const anyopaque,
     } {
         return switch (@typeInfo(@TypeOf(data))) {
             .pointer => |ptr| switch (ptr.size) {
                 .one => .{
-                    .size = @sizeOf(ptr.child),
+                    .size = std.math.cast(isize, @sizeOf(ptr.child)) orelse
+                        return error.OpenGLBufferTooLarge,
                     .ptr = data,
                 },
-                .slice => .{
-                    .size = @intCast(@sizeOf(ptr.child) * data.len),
-                    .ptr = data.ptr,
+                .slice => slice: {
+                    const bytes = std.math.mul(usize, @sizeOf(ptr.child), data.len) catch
+                        return error.OpenGLBufferTooLarge;
+                    break :slice .{
+                        .size = std.math.cast(isize, bytes) orelse
+                            return error.OpenGLBufferTooLarge,
+                        .ptr = data.ptr,
+                    };
                 },
                 else => {
                     std.log.err("invalid buffer data pointer size: {}", .{ptr.size});

@@ -982,7 +982,7 @@ pub const SearchTotal = struct {
 
     pub fn cval(self: SearchTotal) C {
         return .{
-            .total = if (self.total) |t| @intCast(t) else -1,
+            .total = optionalUsizeToCSearchCount(self.total),
         };
     }
 };
@@ -997,10 +997,24 @@ pub const SearchSelected = struct {
 
     pub fn cval(self: SearchSelected) C {
         return .{
-            .selected = if (self.selected) |s| @intCast(s) else -1,
+            .selected = optionalUsizeToCSearchCount(self.selected),
         };
     }
 };
+
+fn optionalUsizeToCSearchCount(value: ?usize) isize {
+    const raw = value orelse return -1;
+    return std.math.cast(isize, raw) orelse std.math.maxInt(isize);
+}
+
+test "search count C conversion saturates" {
+    try std.testing.expectEqual(@as(isize, -1), optionalUsizeToCSearchCount(null));
+    try std.testing.expectEqual(@as(isize, 42), optionalUsizeToCSearchCount(42));
+    try std.testing.expectEqual(
+        std.math.maxInt(isize),
+        optionalUsizeToCSearchCount(@as(usize, std.math.maxInt(isize)) + 1),
+    );
+}
 
 test {
     _ = std.testing.refAllDeclsRecursive(@This());

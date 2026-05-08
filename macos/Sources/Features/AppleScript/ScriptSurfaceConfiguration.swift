@@ -31,6 +31,10 @@ extension Ghostty.SurfaceConfiguration: ScriptRecord {
                 throw RecordParseError.invalidValue(parameter: "font size", message: "must be a positive number")
             }
 
+            guard value <= Double(Float32.greatestFiniteMagnitude) else {
+                throw RecordParseError.invalidValue(parameter: "font size", message: "is too large")
+            }
+
             if value > 0 {
                 fontSize = Float32(value)
             }
@@ -40,6 +44,8 @@ extension Ghostty.SurfaceConfiguration: ScriptRecord {
             guard let workingDirectory = rawWorkingDirectory as? String else {
                 throw RecordParseError.invalidType(parameter: "initial working directory", expected: "text")
             }
+
+            try Self.validateCStringCompatible(workingDirectory, parameter: "initial working directory")
 
             if !workingDirectory.isEmpty {
                 self.workingDirectory = workingDirectory
@@ -51,6 +57,8 @@ extension Ghostty.SurfaceConfiguration: ScriptRecord {
                 throw RecordParseError.invalidType(parameter: "command", expected: "text")
             }
 
+            try Self.validateCStringCompatible(command, parameter: "command")
+
             if !command.isEmpty {
                 self.command = command
             }
@@ -60,6 +68,8 @@ extension Ghostty.SurfaceConfiguration: ScriptRecord {
             guard let initialInput = rawInitialInput as? String else {
                 throw RecordParseError.invalidType(parameter: "initial input", expected: "text")
             }
+
+            try Self.validateCStringCompatible(initialInput, parameter: "initial input")
 
             if !initialInput.isEmpty {
                 self.initialInput = initialInput
@@ -122,6 +132,8 @@ extension Ghostty.SurfaceConfiguration: ScriptRecord {
         var result: [String: String] = [:]
 
         for assignment in assignments {
+            try validateCStringCompatible(assignment, parameter: "environment variables")
+
             guard let separator = assignment.firstIndex(of: "=") else {
                 throw RecordParseError.invalidValue(
                     parameter: "environment variables",
@@ -130,11 +142,24 @@ extension Ghostty.SurfaceConfiguration: ScriptRecord {
             }
 
             let key = String(assignment[..<separator])
+            guard !key.isEmpty else {
+                throw RecordParseError.invalidValue(
+                    parameter: "environment variables",
+                    message: "expected a non-empty key"
+                )
+            }
+
             let valueStart = assignment.index(after: separator)
             let value = String(assignment[valueStart...])
             result[key] = value
         }
 
         return result
+    }
+
+    private static func validateCStringCompatible(_ value: String, parameter: String) throws {
+        if value.contains("\0") {
+            throw RecordParseError.invalidValue(parameter: parameter, message: "must not contain null characters")
+        }
     }
 }

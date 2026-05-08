@@ -31,7 +31,8 @@ class Cursor {
     static func unhideCompletely() -> UInt {
         let counter = self.counter
         for _ in 0 ..< counter {
-            assert(unhide())
+            let wasHidden = unhide()
+            assert(wasHidden)
         }
         assert(self.counter == 0)
         return counter

@@ -43,7 +43,7 @@ pub fn genConfig(writer: *std.Io.Writer) !void {
 
         // For all subsequent fields with no docs, they are grouped
         // with the previous field.
-        if (i + 1 < fields.len) {
+        if (fields.len - i > 1) {
             inline for (fields[i + 1 ..]) |next_field| {
                 if (next_field.name[0] == '_') break;
                 if (@hasDecl(help_strings.Config, next_field.name)) break;
