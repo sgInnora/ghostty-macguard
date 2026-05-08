@@ -66,6 +66,7 @@ Latest release:
 | Binary asset | `Ghostty-MacGuard-macOS-ReleaseLocal-universal-20260509.zip` |
 | SHA256 | `6d268c8fd638731beaa967b7b559f55625dd261c68a0ea1568f2a7f369fd2b1d` |
 | Signing | Local ad-hoc signing with hardened runtime |
+| Unofficial status | This is not an official Ghostty release. |
 
 Install from the downloaded archive:
 
