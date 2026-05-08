@@ -18,11 +18,11 @@ This file contains ready-to-use copy for publishing Ghostty MacGuard on GitHub.
 
 English:
 
-> Ghostty MacGuard: an unofficial macOS-focused Ghostty fork with ReleaseLocal universal binaries, hardened terminal-core boundary checks, stronger Kitty graphics handling, safer Swift/C/Zig bridges, and bilingual release notes.
+> Ghostty MacGuard: unofficial macOS Ghostty fork with ReleaseLocal universal app, Kitty graphics and terminal hardening, bilingual docs, and verified downloads.
 
 中文：
 
-> Ghostty MacGuard：非官方 macOS Ghostty 强化 fork，提供 ReleaseLocal 通用二进制、终端核心边界修复、Kitty graphics 稳定性、Swift/C/Zig 桥接加固与中英文发布说明。
+> Ghostty MacGuard：非官方 macOS Ghostty 强化 fork，提供 ReleaseLocal 通用应用、Kitty graphics 与终端核心加固、中英文文档和已校验下载包。
 
 ## Suggested Topics
 
@@ -30,15 +30,21 @@ English:
 ghostty-macguard
 ghostty-fork
 terminal-emulator
+macos-terminal
+terminal-app
+terminal-graphics
 macos
 swiftui
+swift-terminal
 zig
+zig-terminal
 metal
 kitty-graphics
 apple-silicon
 terminal
 developer-tools
 releasefast
+release-local
 ghostty
 cli
 ```
@@ -86,6 +92,12 @@ Ghostty MacGuard 2026-05-09 (ReleaseLocal Universal)
 
 Ghostty MacGuard is an independently named, unofficial macOS-focused hardening build of Ghostty for long-term local use.
 
+Download:
+
+- Release page: `https://github.com/sgInnora/ghostty-macguard/releases/tag/macguard-2026.05.09`
+- App archive: `Ghostty-MacGuard-macOS-ReleaseLocal-universal-20260509.zip`
+- SHA256 file: `Ghostty-MacGuard-macOS-ReleaseLocal-universal-20260509.sha256`
+
 Source declaration:
 
 - Upstream: `https://github.com/ghostty-org/ghostty`
@@ -131,6 +143,12 @@ The current verified app bundle remains `Ghostty.app` with bundle ID `com.mitche
 # Ghostty MacGuard 2026-05-09
 
 Ghostty MacGuard 是我们单独命名的非官方 macOS Ghostty 强化构建，面向长期本地使用。
+
+下载：
+
+- Release 页面：`https://github.com/sgInnora/ghostty-macguard/releases/tag/macguard-2026.05.09`
+- 应用压缩包：`Ghostty-MacGuard-macOS-ReleaseLocal-universal-20260509.zip`
+- SHA256 文件：`Ghostty-MacGuard-macOS-ReleaseLocal-universal-20260509.sha256`
 
 来源声明：
 

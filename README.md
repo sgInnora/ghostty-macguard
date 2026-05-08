@@ -1,32 +1,35 @@
 <!-- LOGO -->
-<h1>
 <p align="center">
   <img src="https://github.com/user-attachments/assets/fe853809-ba8b-400b-83ab-a9a0da25be8a" alt="Logo" width="128">
-  <br>Ghostty MacGuard
-</h1>
-  <p align="center">
-    Unofficial macOS hardening fork of Ghostty for long-term local use.
-    <br />
-    Based on upstream <code>ghostty-org/ghostty</code> <code>main</code> with bilingual release notes.
-    <br />
-    <a href="#ghostty-macguard">MacGuard</a>
-    ·
-    <a href="docs/ORIGIN.md">Source Declaration</a>
-    ·
-    <a href="#about">About</a>
-    ·
-    <a href="https://ghostty.org/download">Download</a>
-    ·
-    <a href="https://ghostty.org/docs">Documentation</a>
-    ·
-    <a href="CONTRIBUTING.md">Contributing</a>
-    ·
-    <a href="HACKING.md">Developing</a>
-    ·
-    <a href="README.zh-CN.md">中文说明</a>
-    ·
-    <a href="docs/releases/macos-hardening-2026-05.en.md">MacGuard Release</a>
-  </p>
+</p>
+
+<h1 align="center">Ghostty MacGuard</h1>
+
+<p align="center">
+  Unofficial macOS hardening fork of Ghostty for long-term local use.
+  <br />
+  Based on upstream <code>ghostty-org/ghostty</code> <code>main</code> with verified ReleaseLocal binaries and bilingual release notes.
+</p>
+
+<p align="center">
+  <a href="https://github.com/sgInnora/ghostty-macguard/releases/tag/macguard-2026.05.09">Download MacGuard</a>
+  ·
+  <a href="docs/ORIGIN.md">Source Declaration</a>
+  ·
+  <a href="#ghostty-macguard">Overview</a>
+  ·
+  <a href="README.zh-CN.md">中文说明</a>
+  ·
+  <a href="docs/releases/macos-hardening-2026-05.en.md">Release Notes</a>
+  ·
+  <a href="https://ghostty.org/docs">Official Ghostty Docs</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/sgInnora/ghostty-macguard/releases/tag/macguard-2026.05.09"><img src="https://img.shields.io/github/v/release/sgInnora/ghostty-macguard?label=MacGuard%20release" alt="MacGuard release"></a>
+  <a href="https://github.com/sgInnora/ghostty-macguard/releases"><img src="https://img.shields.io/github/downloads/sgInnora/ghostty-macguard/total?label=downloads" alt="GitHub downloads"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
+  <a href="https://github.com/ghostty-org/ghostty/tree/main"><img src="https://img.shields.io/badge/upstream-ghostty--org%2Fghostty-555" alt="Upstream Ghostty"></a>
 </p>
 
 ## Ghostty MacGuard
@@ -47,6 +50,37 @@ from upstream.
 This release focuses on macOS long-term stability: Quick Terminal geometry,
 split panes, multi-display behavior, Kitty graphics, search, rendering,
 configuration parsing, and safer Swift/C/Zig boundary handling.
+
+## Download MacGuard
+
+Latest release:
+
+<https://github.com/sgInnora/ghostty-macguard/releases/tag/macguard-2026.05.09>
+
+| Item | Value |
+| --- | --- |
+| Release | `macguard-2026.05.09` |
+| App bundle | `Ghostty.app` |
+| Bundle ID | `com.mitchellh.ghostty` |
+| Architectures | `x86_64 arm64` |
+| Binary asset | `Ghostty-MacGuard-macOS-ReleaseLocal-universal-20260509.zip` |
+| SHA256 | `6d268c8fd638731beaa967b7b559f55625dd261c68a0ea1568f2a7f369fd2b1d` |
+| Signing | Local ad-hoc signing with hardened runtime |
+
+Install from the downloaded archive:
+
+```sh
+ditto -x -k Ghostty-MacGuard-macOS-ReleaseLocal-universal-20260509.zip /tmp/ghostty-macguard
+ditto /tmp/ghostty-macguard/Ghostty.app /Applications/Ghostty.app
+```
+
+Verify the release asset:
+
+```sh
+shasum -a 256 -c Ghostty-MacGuard-macOS-ReleaseLocal-universal-20260509.sha256
+codesign --verify --deep --strict --verbose=2 /Applications/Ghostty.app
+lipo -archs /Applications/Ghostty.app/Contents/MacOS/ghostty
+```
 
 Release documents:
 
@@ -73,11 +107,13 @@ for smaller examples of using `libghostty` in C and Zig.
 
 For more details, see [About Ghostty](https://ghostty.org/docs/about).
 
-## Download
+## Official Ghostty Download
 
-See the [download page](https://ghostty.org/download) on the Ghostty website.
+See the [official Ghostty download page](https://ghostty.org/download) for
+upstream official releases. Ghostty MacGuard downloads are published in this
+repository's [GitHub Releases](https://github.com/sgInnora/ghostty-macguard/releases).
 
-## Documentation
+## Official Ghostty Documentation
 
 See the [documentation](https://ghostty.org/docs) on the Ghostty website.
 

@@ -4,6 +4,37 @@
 
 Ghostty 是一个快速、原生、功能丰富的终端模拟器。Ghostty MacGuard 基于官方 `ghostty-org/ghostty` 的 `main` 分支，当前基线 commit 为 `063ac3ecc5adae6360ae2044dc54e7a68c64f3a1`。这个构建重点面向 macOS 长期使用体验：减少异常输入、窗口几何、多屏、Kitty graphics、搜索、渲染和 Swift/C/Zig 边界转换中的崩溃风险。
 
+## 快速下载
+
+最新版 Release：
+
+<https://github.com/sgInnora/ghostty-macguard/releases/tag/macguard-2026.05.09>
+
+| 项目 | 值 |
+| --- | --- |
+| 发布版本 | `macguard-2026.05.09` |
+| 应用包 | `Ghostty.app` |
+| Bundle ID | `com.mitchellh.ghostty` |
+| 架构 | `x86_64 arm64` |
+| 下载文件 | `Ghostty-MacGuard-macOS-ReleaseLocal-universal-20260509.zip` |
+| SHA256 | `6d268c8fd638731beaa967b7b559f55625dd261c68a0ea1568f2a7f369fd2b1d` |
+| 签名 | 本地 ad-hoc 签名，开启 hardened runtime |
+
+从下载包安装：
+
+```sh
+ditto -x -k Ghostty-MacGuard-macOS-ReleaseLocal-universal-20260509.zip /tmp/ghostty-macguard
+ditto /tmp/ghostty-macguard/Ghostty.app /Applications/Ghostty.app
+```
+
+校验下载包和应用：
+
+```sh
+shasum -a 256 -c Ghostty-MacGuard-macOS-ReleaseLocal-universal-20260509.sha256
+codesign --verify --deep --strict --verbose=2 /Applications/Ghostty.app
+lipo -archs /Applications/Ghostty.app/Contents/MacOS/ghostty
+```
+
 ## 来源声明
 
 - 项目名：`Ghostty MacGuard`
@@ -69,6 +100,7 @@ ditto "$PWD/macos/build/ReleaseLocal/Ghostty.app" /Applications/Ghostty.app
 
 完整双语发布说明：
 
+- [Release 下载页](https://github.com/sgInnora/ghostty-macguard/releases/tag/macguard-2026.05.09)
 - [来源声明](docs/ORIGIN.md)
 - [中文发布说明](docs/releases/macos-hardening-2026-05.zh-CN.md)
 - [English release notes](docs/releases/macos-hardening-2026-05.en.md)
